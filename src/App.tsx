@@ -10,11 +10,9 @@ import type { RayPath, TraceBuffer, TraceResult } from './engine/types';
 import { RAY_CLASSIFICATION_LABEL } from './engine/types';
 import { bufferStats, legendSpec } from './render/colors';
 import {
-  DEFAULT_DISTRIBUTION,
   DEFAULT_FAN,
   DEFAULT_SINGLE,
   DEFAULT_VIEW,
-  type DistributionRunConfig,
   type FanRayConfig,
   type RayMode,
   type SelectionState,
@@ -50,7 +48,6 @@ export default function App() {
   const [mode, setMode] = useState<RayMode>('distribution');
   const [single, setSingleState] = useState<SingleRayConfig>(DEFAULT_SINGLE);
   const [fan, setFanState] = useState<FanRayConfig>(DEFAULT_FAN);
-  const [dist, setDistState] = useState<DistributionRunConfig>(DEFAULT_DISTRIBUTION);
   const [result, setResult] = useState<TraceResult | null>(null);
   const [paths, setPaths] = useState<RayPath[]>([]);
   const [selection, setSelection] = useState<SelectionState | null>(null);
@@ -104,17 +101,16 @@ export default function App() {
     setFanState((prev) => ({ ...prev, ...patch }));
   }, []);
 
-  const setDist = useCallback((patch: Partial<DistributionRunConfig>) => {
-    setDistState((prev) => ({ ...prev, ...patch }));
-  }, []);
-
   // --- simulation orchestration -------------------------------------------
   const execute = useCallback(
     async (target: RayMode) => {
       const token = ++runToken.current;
       try {
         if (target === 'distribution') {
-          const job = await worker.actions.runDistribution(project, dist);
+          const job = await worker.actions.runDistribution(project, {
+            rayCount: project.simulation.rayCount,
+            seed: project.simulation.randomSeed,
+          });
           if (token !== runToken.current) return;
           setResult(job.result);
           setPaths([]);
@@ -144,7 +140,7 @@ export default function App() {
         if (token === runToken.current) setMessage((err as Error).message);
       }
     },
-    [project, dist, single, fan, worker.actions],
+    [project, single, fan, worker.actions],
   );
 
   const autoRunRef = useRef(true);
@@ -154,7 +150,7 @@ export default function App() {
       void execute(mode);
     }, mode === 'distribution' ? 420 : 160);
     return () => window.clearTimeout(handle);
-  }, [project, dist, single, fan, mode, execute]);
+  }, [project, single, fan, mode, execute]);
 
   // --- picking -------------------------------------------------------------
   const findSegmentIndex = useCallback(
@@ -185,7 +181,11 @@ export default function App() {
       }
       if (mode === 'distribution') {
         try {
-          const job = await worker.actions.runRayDetail(project, dist, rayIndex);
+          const job = await worker.actions.runRayDetail(
+            project,
+            { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
+            rayIndex,
+          );
           const path = job.paths[0];
           if (!path) return;
           setSelection({
@@ -208,7 +208,7 @@ export default function App() {
         origin: mode,
       });
     },
-    [mode, dist, project, paths, result, worker.actions, findSegmentIndex],
+    [mode, project, paths, result, worker.actions, findSegmentIndex],
   );
 
   // --- exports -------------------------------------------------------------
@@ -403,8 +403,6 @@ export default function App() {
           setSingle={setSingle}
           fan={fan}
           setFan={setFan}
-          dist={dist}
-          setDist={setDist}
           running={worker.running}
           progress={worker.progress ? { done: worker.progress.done, total: worker.progress.total } : null}
           onRun={() => void execute(mode)}

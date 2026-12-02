@@ -7,7 +7,7 @@ import {
 } from '../engine/distribution';
 import type { ProjectFile } from '../engine/project';
 import { activeLed } from '../engine/project';
-import type { DistributionRunConfig, FanRayConfig, RayMode, SingleRayConfig } from '../state/types';
+import type { FanRayConfig, RayMode, SingleRayConfig } from '../state/types';
 import { Field, NumberInput, RangeField, Segmented, SelectField } from './controls';
 
 interface BottomPanelProps {
@@ -19,8 +19,6 @@ interface BottomPanelProps {
   setSingle: (patch: Partial<SingleRayConfig>) => void;
   fan: FanRayConfig;
   setFan: (patch: Partial<FanRayConfig>) => void;
-  dist: DistributionRunConfig;
-  setDist: (patch: Partial<DistributionRunConfig>) => void;
   running: boolean;
   progress: { done: number; total: number } | null;
   onRun: () => void;
@@ -164,8 +162,6 @@ export function BottomPanel({
   setSingle,
   fan,
   setFan,
-  dist,
-  setDist,
   running,
   progress,
   onRun,
@@ -390,20 +386,21 @@ export function BottomPanel({
               <div className="field-grid">
                 <Field label="Ray count">
                   <NumberInput
-                    value={dist.rayCount}
+                    value={project.simulation.rayCount}
                     min={1}
                     max={1000000}
                     digits={0}
-                    onChange={(v) => setDist({ rayCount: Math.round(v) })}
+                    onChange={(v) => update((p) => void (p.simulation.rayCount = Math.round(v)))}
+                    testId="distribution-ray-count"
                   />
                 </Field>
                 <Field label="Seed">
                   <NumberInput
-                    value={dist.seed}
+                    value={project.simulation.randomSeed}
                     min={0}
                     max={2147483647}
                     digits={0}
-                    onChange={(v) => setDist({ seed: Math.round(v) })}
+                    onChange={(v) => update((p) => void (p.simulation.randomSeed = Math.round(v)))}
                   />
                 </Field>
               </div>

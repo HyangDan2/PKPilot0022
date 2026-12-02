@@ -63,6 +63,11 @@
   하단 모드 패널(높이 조절), 상단 메뉴(프로젝트/보기/실행/내보내기), 테마 토글, About.
 - **내보내기**: 프로젝트 JSON, 3D Viewport PNG, KPI·분류 CSV.
 
+### Fixed (P2 마무리)
+- **Ray count 이중 상태**: 좌측 Solver 프리셋과 하단 배광 패널의 Ray count가 서로 다른 값을 갖고
+  실행은 하단 값만 사용하던 문제를 프로젝트(`simulation.rayCount`) 단일 정본으로 통합. Standard
+  (100,000) 프리셋이 실제로 100,000 rays를 연산합니다.
+
 ---
 
 ## Known Limitations
