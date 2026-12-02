@@ -7,6 +7,7 @@
  * Cancel request between chunks.
  */
 import { createDetectionResult, mergeDetection } from '../engine/detector';
+import { roiUniformity } from '../engine/analysis';
 import type { DetectionResult } from '../engine/detector';
 import { createEmissionPlan, createFanRays } from '../engine/emission';
 import { SWEEP_MAX_CASES, axisValues, executeSweepCase, rankSweep } from '../engine/sweep';
@@ -22,7 +23,7 @@ import type {
   TraceBuffer,
   TraceResult,
 } from '../engine/types';
-import type { WorkerRequest, WorkerResponse } from './protocol';
+import type { JobMeta, WorkerRequest, WorkerResponse } from './protocol';
 
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 let cancelledJob = -1;
@@ -66,6 +67,11 @@ function concatBuffer(parts: Part[]): TraceBuffer {
 function mergeEnergy(parts: Part[]): EnergyReport {
   const acc = {
     initial: 0,
+    entranceIncident: 0,
+    entranceReflected: 0,
+    entranceTransmitted: 0,
+    entranceFirstEntry: 0,
+    entranceReEntry: 0,
     coupledPower: 0,
     coupledDirectPower: 0,
     coupledReflectorPower: 0,
@@ -80,6 +86,11 @@ function mergeEnergy(parts: Part[]): EnergyReport {
   };
   for (const p of parts) {
     acc.initial += p.energy.initial;
+    acc.entranceIncident += p.energy.entrance?.incident ?? 0;
+    acc.entranceReflected += p.energy.entrance?.reflected ?? 0;
+    acc.entranceTransmitted += p.energy.entrance?.transmitted ?? 0;
+    acc.entranceFirstEntry += p.energy.entrance?.firstEntry ?? 0;
+    acc.entranceReEntry += p.energy.entrance?.reEntry ?? 0;
     acc.coupledPower += p.energy.coupledPower;
     acc.coupledDirectPower += p.energy.coupledDirectPower;
     acc.coupledReflectorPower += p.energy.coupledReflectorPower;
@@ -93,8 +104,16 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.accounted += p.energy.accounted;
   }
   const balanceError = acc.initial - acc.accounted;
+  const { entranceIncident, entranceReflected, entranceTransmitted, entranceFirstEntry, entranceReEntry, ...rest } = acc;
   return {
-    ...acc,
+    ...rest,
+    entrance: {
+      incident: entranceIncident,
+      reflected: entranceReflected,
+      transmitted: entranceTransmitted,
+      firstEntry: entranceFirstEntry,
+      reEntry: entranceReEntry,
+    },
     balanceError,
     relativeError: acc.initial > 0 ? balanceError / acc.initial : 0,
   };
@@ -147,6 +166,7 @@ async function runDistribution(job: Extract<WorkerRequest, { type: 'distribution
     post({
       id: job.id,
       type: 'progress',
+      meta: job.meta,
       done: Math.min(rays.length, start + chunk),
       total: rays.length,
     });
@@ -162,11 +182,39 @@ async function runDistribution(job: Extract<WorkerRequest, { type: 'distribution
         segments: parts.reduce((a, p) => a + p.summary.segments, 0),
       },
       buffer: concatBuffer(parts),
-      detection: mergeDetectionResult(parts, job.project),
+      detection: withConvergence(parts, job.project),
     },
     paths: [],
     cancelled: false,
   };
+}
+
+/**
+ * ADD-02 — ray-count convergence: the ROI-end uniformity of an interleaved
+ * half-sample vs the full run. A large difference means the KPI is still moving
+ * with the sample count and must not confirm a PASS.
+ */
+function withConvergence(
+  parts: TraceResult[],
+  project: import('../engine/project').ProjectFile,
+): DetectionResult {
+  const full = mergeDetectionResult(parts, project);
+  // Compare the full run with every other chunk. A contiguous first-half split
+  // would compare different LEDs (the emission plan groups rays per LED), not a
+  // smaller sample of the same design.
+  const half = mergeDetectionResult(
+    parts.filter((_, i) => i % 2 === 0),
+    project,
+  );
+  const halfUniformity = roiUniformity(half, project)?.stats.uniformity ?? null;
+  const fullUniformity = roiUniformity(full, project)?.stats.uniformity ?? null;
+  full.convergence = {
+    halfUniformity,
+    fullUniformity,
+    delta:
+      halfUniformity != null && fullUniformity != null ? halfUniformity - fullUniformity : null,
+  };
+  return full;
 }
 
 function mergeDetectionResult(
@@ -235,7 +283,7 @@ async function runSweepJob(
       await tick();
       const c = executeSweepCase(job.project, job.config, cases.length, valuesA[ai], valuesB[bi]);
       cases.push(c);
-      post({ id: job.id, type: 'progress', done: cases.length, total });
+      post({ id: job.id, type: 'progress', meta: job.meta, done: cases.length, total });
     }
   }
   const elapsed = performance.now() - t0;
@@ -244,6 +292,10 @@ async function runSweepJob(
     cases,
     objective: job.config.objective,
     bestIndex: null,
+    excluded: [],
+    projectRevision: job.meta?.projectRevision ?? 0,
+    configHash: job.meta?.configHash ?? '',
+    runId: job.meta?.runId ?? '',
     totalRays: cases.length * job.config.rayCount,
     elapsedMs: elapsed,
     throughput: elapsed > 0 ? (cases.length * job.config.rayCount * 1000) / elapsed : 0,
@@ -262,7 +314,7 @@ async function handle(request: WorkerRequest): Promise<void> {
     }
     if (request.type === 'distribution') {
       const { result, paths, cancelled } = await runDistribution(request);
-      post({ id: request.id, type: 'done', result, paths, cancelled }, transferList(result));
+      post({ id: request.id, type: 'done', meta: request.meta, result, paths, cancelled }, transferList(result));
       return;
     }
     if (request.type === 'single') {
@@ -271,7 +323,7 @@ async function handle(request: WorkerRequest): Promise<void> {
         seed: request.project.simulation.randomSeed,
       });
       const paths = Array.from(detailRays.values());
-      post({ id: request.id, type: 'done', result, paths, cancelled: false }, transferList(result));
+      post({ id: request.id, type: 'done', meta: (request as { meta?: JobMeta }).meta, result, paths, cancelled: false }, transferList(result));
       return;
     }
     if (request.type === 'fan') {
@@ -281,12 +333,12 @@ async function handle(request: WorkerRequest): Promise<void> {
         seed: request.seed,
       });
       const paths = Array.from(detailRays.values());
-      post({ id: request.id, type: 'done', result, paths, cancelled: false }, transferList(result));
+      post({ id: request.id, type: 'done', meta: (request as { meta?: JobMeta }).meta, result, paths, cancelled: false }, transferList(result));
       return;
     }
     if (request.type === 'sweep') {
       const { sweep, cancelled } = await runSweepJob(request);
-      post({ id: request.id, type: 'sweep-done', sweep, cancelled });
+      post({ id: request.id, type: 'sweep-done', meta: request.meta, sweep, cancelled });
       return;
     }
     if (request.type === 'ray-detail') {
@@ -303,12 +355,12 @@ async function handle(request: WorkerRequest): Promise<void> {
         rayIndexOffset: request.rayIndex,
       });
       const paths = Array.from(detailRays.values());
-      post({ id: request.id, type: 'done', result, paths, cancelled: false }, transferList(result));
+      post({ id: request.id, type: 'done', meta: (request as { meta?: JobMeta }).meta, result, paths, cancelled: false }, transferList(result));
       return;
     }
     throw new Error(`Unknown worker request: ${(request as { type: string }).type}`);
   } catch (err) {
-    post({ id: request.id, type: 'error', message: (err as Error).message });
+    post({ id: request.id, type: 'error', meta: (request as { meta?: JobMeta }).meta, message: (err as Error).message });
   }
 }
 

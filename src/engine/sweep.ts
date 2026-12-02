@@ -253,6 +253,8 @@ export interface SweepConfig {
   constraints: SweepConstraints;
 }
 
+export type SweepCaseValidity = 'valid' | 'insufficient-sampling' | 'invalid';
+
 export interface SweepCaseResult {
   index: number;
   a: number;
@@ -267,6 +269,13 @@ export interface SweepCaseResult {
   score: number;
   rank: number;
   feasible: boolean;
+  /**
+   * ADD-02 — only physically valid cases with sufficient sampling may become
+   * Best Case or enter the ranking. Others are shown separately.
+   */
+  validity: SweepCaseValidity;
+  /** Reason shown next to an excluded case. */
+  validityNote: string;
 }
 
 export interface SweepResult {
@@ -274,6 +283,12 @@ export interface SweepResult {
   cases: SweepCaseResult[];
   objective: SweepObjective;
   bestIndex: number | null;
+  /** Cases excluded from the ranking because of sampling/physics validity. */
+  excluded: number[];
+  /** Project revision and configuration hash the run belongs to (ADD-03). */
+  projectRevision: number;
+  configHash: string;
+  runId: string; 
   totalRays: number;
   elapsedMs: number;
   throughput: number;
@@ -336,14 +351,22 @@ export function applySweepValue(project: ProjectFile, param: SweepParamId, value
       activeReflector(p).reflectance = Math.max(0, Math.min(100, value)) / 100;
       break;
     case 'halfH':
+      // PHY-FIX-04 / ADD-04 — H and V are independent. A 1-D H sweep never
+      // writes the V angle, so 1-D and 2-D sweeps cannot overwrite each other.
       led.distribution.kind = 'generalized-lambertian';
-      led.distribution.axis = 'horizontal';
-      led.distribution.halfIntensityAngleDeg = value;
+      led.distribution.horizontalHalfAngleDeg = value;
+      led.distribution.horizontalCutoffDeg = Math.max(
+        led.distribution.horizontalCutoffDeg ?? 90,
+        Math.min(90, value),
+      );
       break;
     case 'halfV':
       led.distribution.kind = 'generalized-lambertian';
-      led.distribution.axis = 'vertical';
-      led.distribution.halfIntensityAngleDeg = value;
+      led.distribution.verticalHalfAngleDeg = value;
+      led.distribution.verticalCutoffDeg = Math.max(
+        led.distribution.verticalCutoffDeg ?? 90,
+        Math.min(90, value),
+      );
       break;
     case 'theta':
     case 'phi':
@@ -462,10 +485,30 @@ export function executeSweepCase(
     score: 0,
     rank: 0,
     feasible: true,
+    validity: 'valid',
+    validityNote: '',
   };
 }
 
+/** ADD-02 — physical + sampling validity of a sweep case. */
+export function caseValidity(c: SweepCaseResult): { validity: SweepCaseValidity; note: string } {
+  if (Math.abs(c.kpi.energyBalanceRelError) > 1e-6) {
+    return { validity: 'invalid', note: 'energy balance error exceeds 1e-6' };
+  }
+  if (c.kpi.initialPower <= 0 || c.kpi.uniformity == null) {
+    return { validity: 'invalid', note: 'no optical power in the evaluation ROI' };
+  }
+  if (c.kpi.uniformity.confidence.level === 'insufficient') {
+    return {
+      validity: 'insufficient-sampling',
+      note: c.kpi.uniformity.confidence.reasons[0] ?? 'sampling confidence insufficient',
+    };
+  }
+  return { validity: 'valid', note: '' };
+}
+
 const feasible = (c: SweepCaseResult, config: SweepConfig): boolean => {
+  if (c.validity !== 'valid') return false;
   const u = c.kpi.uniformity?.uniformity ?? 0;
   if (u < config.constraints.minUniformity) return false;
   const mix = c.kpi.mixing.distanceMm;
@@ -509,16 +552,26 @@ export function rankSweep(result: SweepResult): void {
     maxGuided = Math.max(maxGuided, c.kpi.guidedPower);
     if (c.kpi.mixing.distanceMm != null) maxMix = Math.max(maxMix, c.kpi.mixing.distanceMm);
   }
+  const excluded: number[] = [];
   for (const c of result.cases) {
+    const v = caseValidity(c);
+    c.validity = v.validity;
+    c.validityNote = v.note;
     c.feasible = feasible(c, config);
     c.score = scoreOf(c, config, { guided: maxGuided, mix: maxMix });
+    if (c.validity !== 'valid') excluded.push(c.index);
   }
-  const order = [...result.cases].sort((x, y) => y.score - x.score);
+  // Ranking only covers physically valid cases (WP-05 / ADD-02).
+  const order = result.cases
+    .filter((c) => c.validity === 'valid')
+    .sort((x, y) => y.score - x.score);
   order.forEach((c, i) => {
     c.rank = i + 1;
   });
+  for (const c of result.cases) if (c.validity !== 'valid') c.rank = 0;
   const best = order.find((c) => c.feasible);
   result.bestIndex = best ? best.index : null;
+  result.excluded = excluded;
 }
 
 /** Run a complete sweep synchronously (Vitest / benchmark / worker chunk). */
@@ -554,6 +607,10 @@ export function runSweep(
     cases,
     objective: config.objective,
     bestIndex: null,
+    excluded: [],
+    projectRevision: 0,
+    configHash: '',
+    runId: '',
     totalRays: cases.length * config.rayCount,
     elapsedMs: elapsed,
     throughput: elapsed > 0 ? (cases.length * config.rayCount * 1000) / elapsed : 0,
@@ -609,9 +666,15 @@ export function sweepCsv(result: SweepResult): string {
     'rank',
     'feasible',
     'best',
+    'validity',
+    'uniformity_confidence',
+    'zero_hit_bin_ratio',
+    'effective_sample_size',
+    'rel_noise',
   ].join(',');
   const rows = result.cases.map((c) => {
     const u = c.kpi.uniformity;
+    const confidence = u?.confidence.level ?? 'no-power';
     return [
       c.index,
       c.a,
@@ -640,6 +703,11 @@ export function sweepCsv(result: SweepResult): string {
       c.rank,
       c.feasible ? 1 : 0,
       result.bestIndex === c.index ? 1 : 0,
+      c.validity,
+      confidence,
+      u?.confidence.zeroHitRatio ?? '',
+      u?.confidence.effectiveSampleSize ?? '',
+      u?.confidence.relNoise ?? '',
     ].join(',');
   });
   return `${header}\n${rows.join('\n')}\n`;

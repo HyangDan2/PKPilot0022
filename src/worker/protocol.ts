@@ -3,9 +3,22 @@ import type { ProjectFile } from '../engine/project';
 import type { SweepConfig, SweepResult } from '../engine/sweep';
 import type { RayPath, TraceResult } from '../engine/types';
 
+/// <reference lib="webworker" />
+/**
+ * ADD-03 — every job carries the result-lifecycle identity so a delayed worker
+ * message can never overwrite a newer result:
+ *   project revision + configuration hash + run id.
+ */
+export interface JobMeta {
+  runId: string;
+  projectRevision: number;
+  configHash: string;
+}
+
 export interface DistributionJobRequest {
   id: number;
   type: 'distribution';
+  meta?: JobMeta;
   project: ProjectFile;
   rayCount: number;
   seed: number;
@@ -14,6 +27,7 @@ export interface DistributionJobRequest {
 export interface SingleJobRequest {
   id: number;
   type: 'single';
+  meta?: JobMeta;
   project: ProjectFile;
   ray: EmittedRay;
 }
@@ -21,6 +35,7 @@ export interface SingleJobRequest {
 export interface FanJobRequest {
   id: number;
   type: 'fan';
+  meta?: JobMeta;
   project: ProjectFile;
   fan: FanOptions;
   seed: number;
@@ -30,6 +45,7 @@ export interface FanJobRequest {
 export interface RayDetailRequest {
   id: number;
   type: 'ray-detail';
+  meta?: JobMeta;
   project: ProjectFile;
   rayCount: number;
   seed: number;
@@ -41,11 +57,14 @@ export interface SweepJobRequest {
   type: 'sweep';
   project: ProjectFile;
   config: SweepConfig;
+  meta?: JobMeta;
 }
 
 export interface CancelRequest {
   id: number;
   type: 'cancel';
+  /** Run that should be cancelled; a stale cancel never stops a newer run. */
+  runId?: string;
 }
 
 export type WorkerRequest =
@@ -59,6 +78,7 @@ export type WorkerRequest =
 export interface WorkerProgress {
   id: number;
   type: 'progress';
+  meta?: JobMeta;
   done: number;
   total: number;
 }
@@ -66,6 +86,7 @@ export interface WorkerProgress {
 export interface WorkerDone {
   id: number;
   type: 'done';
+  meta?: JobMeta;
   result: TraceResult;
   paths: RayPath[];
   cancelled: boolean;
@@ -74,6 +95,7 @@ export interface WorkerDone {
 export interface SweepDone {
   id: number;
   type: 'sweep-done';
+  meta?: JobMeta;
   sweep: SweepResult;
   cancelled: boolean;
 }
@@ -81,6 +103,7 @@ export interface SweepDone {
 export interface WorkerError {
   id: number;
   type: 'error';
+  meta?: JobMeta;
   message: string;
 }
 

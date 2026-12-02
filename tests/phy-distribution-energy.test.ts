@@ -141,7 +141,7 @@ describe('PHY-13 energy conservation', () => {
 
   it('keeps energy closed in physical shading mode', () => {
     const project = createDefaultProject();
-    project.shading.mode = 'physical';
+    project.shading.mode = 'absorbing';
     project.shading.length = 8;
     const rays = createEmissionPlan(project, { rayCount: 500, seed: 5 });
     const { result } = traceRays(project, rays);

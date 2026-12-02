@@ -153,8 +153,27 @@ export interface RayPath {
   emissionPhiDeg: number;
 }
 
+export interface EntranceEnergy {
+  /** Power incident on the entrance face X = 0 (W). */
+  incident: number;
+  /** Power reflected at the entrance interface (Fresnel, W). */
+  reflected: number;
+  /** Power transmitted through the entrance interface (W). */
+  transmitted: number;
+  /** Part of `transmitted` from the first entry of a ray (W) — Coupling basis. */
+  firstEntry: number;
+  /** Part of `transmitted` from re-entry after the ray had left the LGP (W). */
+  reEntry: number;
+}
+
 export interface EnergyReport {
   initial: number;
+  /**
+   * PHY-FIX-05 — entrance Fresnel accounting. `coupledPower` equals
+   * `entrance.firstEntry`: a re-entry is never counted twice in the coupling
+   * efficiency.
+   */
+  entrance: EntranceEnergy;
   /** Power that actually crossed the entrance face into the LGP (W). */
   coupledPower: number;
   /** Part of coupledPower that entered without any reflector bounce (W). */

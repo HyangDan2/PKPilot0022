@@ -61,7 +61,7 @@ describe('WO-01 geometry kernel', () => {
 
   it('Physical shading mode masks the top face and adds an absorber', () => {
     const project = createDefaultProject();
-    project.shading.mode = 'physical';
+    project.shading.mode = 'absorbing';
     project.shading.length = 6;
     const scene = buildScene(project);
     const top = scene.surfaces.find((s) => s.id === SURFACE_ID.LGP_TOP)!;
@@ -71,7 +71,7 @@ describe('WO-01 geometry kernel', () => {
 
   it('absorbs light under a physical shading boundary', () => {
     const project = createDefaultProject();
-    project.shading.mode = 'physical';
+    project.shading.mode = 'absorbing';
     project.shading.length = 25;
     const rays = createEmissionPlan(project, { rayCount: 400, seed: 9 });
     const { result } = traceRays(project, rays);
@@ -108,7 +108,7 @@ describe('P0 project schema', () => {
     expect(r.reflectance).toBe(0.98);
     expect(p.shading.length).toBe(2);
     expect(p.simulation.rayCount).toBe(10000);
-    expect(p.schemaVersion).toBe('1.0.0');
+    expect(p.schemaVersion).toBe('1.1.0');
     expect(p.metadata.engine).toBe('GEISLI Engine v1.0');
   });
 

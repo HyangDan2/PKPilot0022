@@ -126,10 +126,24 @@ export function importProjectJson(text: string): {
   valid: boolean;
   errors: string[];
   warnings: string[];
+  /** Schema migration notes (RC1 → RC2 import). */
+  migration: string[];
 } {
-  const { project, validation } = parseProject(text);
+  const { project, validation, migration } = parseProject(text);
   if (!validation.valid) {
-    return { project: createDefaultProject(), valid: false, errors: validation.errors, warnings: validation.warnings };
+    return {
+      project: createDefaultProject(),
+      valid: false,
+      errors: validation.errors,
+      warnings: validation.warnings,
+      migration: migration.applied,
+    };
   }
-  return { project, valid: true, errors: [], warnings: validation.warnings };
+  return {
+    project,
+    valid: true,
+    errors: [],
+    warnings: validation.warnings,
+    migration: migration.applied,
+  };
 }
