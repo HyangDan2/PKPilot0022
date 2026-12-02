@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      @page { size: 1200px 630px; margin: 0; }
+      html, body { margin: 0; width: 1200px; height: 630px; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Pretendard',
+          'Apple SD Gothic Neo', system-ui, sans-serif;
+        background: #fafafd;
+        color: #1b1a25;
+        overflow: hidden;
+        position: relative;
+      }
+      .bg {
+        position: absolute; inset: 0;
+        background:
+          radial-gradient(90% 70% at 78% 4%, #efeaff 0%, rgba(239, 234, 255, 0) 62%),
+          radial-gradient(70% 60% at 0% 100%, #f1eff9 0%, rgba(241, 239, 249, 0) 60%),
+          #fafafd;
+      }
+      .grid {
+        position: absolute; inset: 0;
+        background-image:
+          linear-gradient(#e7e3f4 1px, transparent 1px),
+          linear-gradient(90deg, #e7e3f4 1px, transparent 1px);
+        background-size: 40px 40px;
+        opacity: .55;
+        mask-image: radial-gradient(75% 75% at 62% 50%, #000 25%, transparent 78%);
+      }
+      .frame {
+        position: absolute; inset: 34px;
+        border: 1px solid #d9d4ec;
+        border-radius: 18px;
+        background: rgba(255, 255, 255, 0.72);
+        box-shadow: 0 24px 60px rgba(40, 28, 96, 0.10);
+        overflow: hidden;
+      }
+      .stripe {
+        position: absolute; left: 0; top: 0; bottom: 0; width: 8px;
+        background: linear-gradient(180deg, #8b6ce8, #6438d6);
+      }
+      .inner { position: absolute; inset: 0 0 0 8px; padding: 54px 58px; }
+      .brand { display: flex; align-items: center; gap: 18px; }
+      .mark { position: relative; width: 44px; height: 44px; }
+      .mark i {
+        position: absolute; top: 4px; width: 14px; height: 36px; border-radius: 3px;
+        transform: skewX(-17deg);
+        background: linear-gradient(180deg, #8b6ce8, #6438d6);
+      }
+      .mark i:first-child { left: 4px; }
+      .mark i:last-child { left: 25px; opacity: .62; }
+      .name { font-size: 40px; font-weight: 700; letter-spacing: .16em; line-height: 1; }
+      .sub {
+        margin-top: 7px; font-size: 12px; letter-spacing: .22em; text-transform: uppercase;
+        color: #6f6c85;
+      }
+      h1 {
+        margin: 42px 0 0; font-size: 41px; line-height: 1.16; letter-spacing: -0.015em;
+        font-weight: 700; max-width: 640px;
+      }
+      h1 em { font-style: normal; color: #6438d6; }
+      p.tag {
+        margin: 16px 0 0; font-size: 17px; color: #4c4a60; letter-spacing: .01em;
+      }
+      .chips { display: flex; gap: 10px; margin-top: 26px; }
+      .chip {
+        font-size: 12.5px; padding: 7px 13px; border-radius: 6px;
+        border: 1px solid #d9d4ec; color: #4c4a60; background: #fff;
+        font-weight: 600; letter-spacing: .03em;
+      }
+      .chip.engine {
+        border-color: transparent; color: #fff;
+        background: linear-gradient(90deg, #8b6ce8, #6438d6);
+      }
+      .foot {
+        position: absolute; left: 58px; right: 58px; bottom: 44px;
+        display: flex; justify-content: space-between; align-items: flex-end;
+        font-size: 12px; color: #6f6c85; letter-spacing: .12em; text-transform: uppercase;
+      }
+      .foot b { display: block; font-size: 15px; color: #1b1a25; letter-spacing: .04em;
+        text-transform: none; margin-bottom: 4px; }
+      /* ray panel */
+      .raybox {
+        position: absolute; right: 52px; top: 96px; width: 430px; height: 330px;
+        border-radius: 12px; border: 1px solid #ddd8ef;
+        background: linear-gradient(160deg, #fdfcff 0%, #f3f0fb 100%);
+        box-shadow: inset 0 1px 0 #fff, 0 10px 30px rgba(60, 40, 130, .08);
+        overflow: hidden;
+      }
+      .raybox svg { width: 100%; height: 100%; }
+      .badge {
+        position: absolute; left: 14px; top: 12px; font-size: 10px; letter-spacing: .16em;
+        color: #8b86a8; text-transform: uppercase;
+      }
+      .readout {
+        position: absolute; left: 14px; bottom: 12px; font-size: 11px; color: #4c4a60;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace; line-height: 1.5;
+      }
+      .readout b { color: #15803d; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div class="bg"></div>
+    <div class="grid"></div>
+    <div class="frame">
+      <div class="stripe"></div>
+      <div class="inner">
+        <div class="brand">
+          <div class="mark"><i></i><i></i></div>
+          <div>
+            <div class="name">LUMINÉA</div>
+            <div class="sub">3D Optical Simulation Workbench</div>
+          </div>
+        </div>
+        <h1>Where Light<br />Finds Its Path.</h1>
+        <p class="tag">Edge-lit BLU 입광·광혼합을 물리 기반 3D 광선추적으로 해석합니다.</p>
+        <div class="chips">
+          <span class="chip engine">GEISLI Engine v1.0</span>
+          <span class="chip">HD2Lab</span>
+          <span class="chip">Static · Zero Backend</span>
+        </div>
+        <div class="foot">
+          <div><b>Beyond Dimensions</b>HD2Lab · 2026</div>
+          <div>LGP · LED · Reflector · TIR</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="raybox">
+      <span class="badge">Ray tracing · PMMA n 1.49</span>
+      <svg viewBox="0 0 430 330" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="beam1" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#06b6d4" />
+            <stop offset="0.5" stop-color="#8b5cf6" />
+            <stop offset="1" stop-color="#f59e0b" />
+          </linearGradient>
+          <linearGradient id="slab" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#a78bfa" stop-opacity="0.22" />
+            <stop offset="1" stop-color="#8b6ce8" stop-opacity="0.06" />
+          </linearGradient>
+        </defs>
+        <g transform="translate(24 40)">
+          <polygon points="18,120 372,150 372,232 18,196" fill="url(#slab)"
+                   stroke="#8b6ce8" stroke-opacity="0.55" stroke-width="1.2" />
+          <g stroke="url(#beam1)" stroke-width="1.1" fill="none" opacity="0.85">
+            <polyline points="0,158 18,158 96,132 168,146 232,128 300,150 372,140" />
+            <polyline points="0,150 18,150 60,196 128,150 196,192 268,150 336,188 372,150" />
+            <polyline points="0,166 18,166 74,126 150,178 214,124 286,176 372,146" />
+            <polyline points="0,142 18,142 110,196 186,140 260,190 330,138 372,150" />
+          </g>
+          <g stroke="#8b6ce8" stroke-width="1.4" opacity="0.9">
+            <line x1="18" y1="120" x2="18" y2="196" />
+          </g>
+          <g fill="#ffc93c" opacity="0.95">
+            <rect x="4" y="146" width="9" height="16" rx="1.5" />
+          </g>
+        </g>
+      </svg>
+      <div class="readout">Coupling <b>87.3 %</b> · TIR 42.16°<br />10,000 rays · 504,299 segments</div>
+    </div>
+  </body>
+</html>

@@ -1,0 +1,53 @@
+# GitHub Actions — GitHub Pages 배포 템플릿
+#
+# 이 파일은 저장소의 `.github/workflows/`에 바로 넣지 않습니다.
+# (조직 토큰에 `workflows` 권한이 없으면 푸시가 403이 됩니다.)
+# Pages를 활성화한 뒤 저장소 웹 UI 또는 권한이 있는 계정으로 등록하세요.
+#
+# 활성화 순서:
+#   1) 저장소 생성 후 `main` 푸시
+#   2) Settings → Pages → Source: GitHub Actions
+#   3) 이 파일을 `.github/workflows/deploy.yml`로 복사해 커밋
+#   4) Actions → Deploy LUMINÉA → Run workflow (또는 main 푸시)
+
+name: Deploy LUMINÉA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
