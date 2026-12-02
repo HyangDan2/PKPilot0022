@@ -119,6 +119,26 @@ describe('PHY-13 energy conservation', () => {
     expect(Math.abs(result.energy.relativeError)).toBeLessThan(1e-9);
   });
 
+  it('keeps energy closed when only a fraction of the rays is rendered (bufferStride)', () => {
+    const project = createDefaultProject();
+    const rays = createEmissionPlan(project, { rayCount: 600, seed: 21 });
+    const full = traceRays(project, rays);
+    const strided = traceRays(project, rays, { bufferStride: 7 });
+    expect(Math.abs(strided.result.energy.relativeError)).toBeLessThan(1e-9);
+    expect(strided.result.energy.absorbed).toBeCloseTo(full.result.energy.absorbed, 12);
+    expect(strided.result.energy.coupledPower).toBeCloseTo(full.result.energy.coupledPower, 12);
+    expect(strided.result.buffer.count).toBeLessThan(full.result.buffer.count / 5);
+  });
+
+  it('keeps every measured ray in the render buffer without a stride', () => {
+    const project = createDefaultProject();
+    const rays = createEmissionPlan(project, { rayCount: 120, seed: 4 });
+    const { result } = traceRays(project, rays);
+    const indices = new Set<number>();
+    for (let i = 0; i < result.buffer.count; i++) indices.add(result.buffer.rayIndex[i]);
+    expect(indices.size).toBe(120);
+  });
+
   it('keeps energy closed in physical shading mode', () => {
     const project = createDefaultProject();
     project.shading.mode = 'physical';

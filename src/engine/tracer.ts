@@ -107,10 +107,6 @@ export class TraceBufferBuilder {
   sourceId: Uint16Array;
   interaction: Uint8Array;
   classification: Uint8Array;
-  /** Power absorbed inside surfaces during the current/previous ray. */
-  absorbedPower = 0;
-  /** Power dropped by the min-power threshold during the current/previous ray. */
-  residualPower = 0;
 
   constructor(capacity = 16384) {
     this.positions = new Float32Array(capacity * 6);
@@ -308,7 +304,7 @@ function traceEmittedRay(
   builder: TraceBufferBuilder,
   detail: SegmentDetailSink | null,
   shouldCancel?: () => boolean,
-): { outcome: BranchOutcome; segments: number; energy: BranchEnergy } {
+): { outcome: BranchOutcome; segments: number; energy: BranchEnergy; absorbed: number; residual: number } {
   const emissionAngleDeg = (Math.acos(Math.min(1, Math.max(-1, ray.direction.x))) * 180) / Math.PI;
   const minPower = Math.max(model.minPowerAbs, model.minPowerFraction * ray.power);
   const stack: BranchState[] = [];
@@ -674,9 +670,13 @@ function traceEmittedRay(
       ray.power,
     );
 
-  builder.absorbedPower += absorbedPower;
-  builder.residualPower += residualPower;
-  return { outcome, segments: segmentCount, energy: branchEnergy };
+  return {
+    outcome,
+    segments: segmentCount,
+    energy: branchEnergy,
+    absorbed: absorbedPower,
+    residual: residualPower,
+  };
 }
 
 export interface TraceRun {
@@ -755,9 +755,13 @@ export function traceRays(
     const stride = Math.max(1, Math.floor(options.bufferStride ?? 1));
     const bufferRay = globalIndex % stride === 0;
     const rayStart = builder.count;
-    builder.absorbedPower = 0;
-    builder.residualPower = 0;
-    const { outcome, segments, energy: branchEnergy } = traceEmittedRay(
+    const {
+      outcome,
+      segments,
+      energy: branchEnergy,
+      absorbed: rayAbsorbed,
+      residual: rayResidual,
+    } = traceEmittedRay(
       scene,
       model,
       ray,
@@ -772,8 +776,8 @@ export function traceRays(
     segmentsTotal += segments;
     processed++;
     initial += ray.power;
-    absorbedPower += builder.absorbedPower;
-    residualPower += builder.residualPower;
+    absorbedPower += rayAbsorbed;
+    residualPower += rayResidual;
 
     topLeakage += branchEnergy.topLeakage;
     bottomLeakage += branchEnergy.bottomLeakage;
@@ -872,8 +876,6 @@ NOOP_BUILDER.classification = EMPTY_U8;
 NOOP_BUILDER.ensure = () => undefined;
 NOOP_BUILDER.push = () => undefined;
 NOOP_BUILDER.backfillClassification = () => undefined;
-NOOP_BUILDER.absorbedPower = 0;
-NOOP_BUILDER.residualPower = 0;
 
 /** Convenience: trace a single emitted ray and return the full path. */
 export function traceSingleRay(

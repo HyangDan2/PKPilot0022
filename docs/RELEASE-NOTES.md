@@ -20,7 +20,7 @@
 
 ### Added
 - Vite 5 + React 18 + TypeScript 5.6 + Three.js r169 + Vitest 2.1 프로젝트 구성.
-- `npm run build`(tsc --noEmit + vite build), `npm test`(64 tests), `npm run bench` 스크립트.
+- `npm run build`(tsc --noEmit + vite build), `npm test`(66 tests), `npm run bench` 스크립트.
 - **Versioned Project JSON Schema 1.0.0** + `validateProject()`/`parseProject()`.
 - §16 Default Demo Project 값 반영: LGP 30×30×1.5 mm, n = 1.49, LED 5 @ 5 mm, 발광 2×1 mm,
   Gap 0.2 mm, Shading 2 mm, Reflector Gap 0.05 mm / R 98 %, 10,000 rays, Lambertian.
@@ -82,7 +82,7 @@
 | 항목 | 결과 |
 | --- | --- |
 | `tsc --noEmit` | 통과 |
-| `npm test` | 64 / 64 통과 |
+| `npm test` | 66 / 66 통과 |
 | `npm run build` | 성공 (gzip ~200 kB JS + 27 kB worker) |
 | 10,000-ray 에너지 수지 | 상대 오차 −1.155e-14 |
 | 데스크톱 1440×900 스크린샷 | Light / Dark / Single / Segment / Fan / Classification / About / Ray pick 8종 |

@@ -9,13 +9,16 @@ import { traceRays } from '../src/engine/tracer';
 const rayCount = Number(process.argv[2] ?? 10000);
 const project = createDefaultProject();
 const rays = createEmissionPlan(project, { rayCount, seed: project.simulation.randomSeed });
-const { result } = traceRays(project, rays);
+// Same render budget policy as the app: the buffer keeps every N-th ray.
+const bufferStride = Math.max(1, Math.ceil(rayCount / 10000));
+const { result } = traceRays(project, rays, { bufferStride });
 const e = result.energy;
 
 console.log(`LUMINÉA / GEISLI Engine v1.0 — ${rayCount.toLocaleString()} rays`);
 console.log(`elapsed        ${result.stats.elapsedMs.toFixed(1)} ms`);
 console.log(`throughput     ${Math.round(result.stats.raysPerSecond).toLocaleString()} rays/s`);
 console.log(`segments       ${result.summary.segments.toLocaleString()}`);
+console.log(`render buffer  ${result.buffer.count.toLocaleString()} segments (stride ${bufferStride})`);
 console.log(`initial        ${e.initial.toFixed(6)} W`);
 console.log(`coupled        ${e.coupledPower.toFixed(6)} W  (${((e.coupledPower / e.initial) * 100).toFixed(2)} %)`);
 console.log(`reflector      ${e.reflectorPower.toFixed(6)} W  (${((e.reflectorPower / e.initial) * 100).toFixed(2)} %)`);

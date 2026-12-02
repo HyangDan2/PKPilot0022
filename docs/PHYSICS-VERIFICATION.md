@@ -1,6 +1,6 @@
 # Physics Verification & QA — GEISLI Engine v1.0
 
-실행: `npm test` (Vitest, Node) — **64 tests / 3 files / all passing**.
+실행: `npm test` (Vitest, Node) — **66 tests / 3 files / all passing**.
 테스트 파일:
 
 | 파일 | 범위 |

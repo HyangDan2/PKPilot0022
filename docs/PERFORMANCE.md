@@ -14,6 +14,17 @@ elapsed         488 – 540 ms
 throughput      18,500 – 20,500 rays/s
 ```
 
+## 100,000 rays (Standard preset)
+
+```
+rays            100,000
+segments        4,210,667
+elapsed         2,492 ms
+throughput      40,123 rays/s
+render buffer   416,752 segments (stride 10)
+balance error   −4.7e-12
+```
+
 ## 에너지 수지
 
 ```

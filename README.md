@@ -95,7 +95,7 @@ src/
 
 ## Physics verification (요약)
 
-`npm test` — 64 tests / 3 files. 상세 수치는 [docs/PHYSICS-VERIFICATION.md](docs/PHYSICS-VERIFICATION.md).
+`npm test` — 66 tests / 3 files. 상세 수치는 [docs/PHYSICS-VERIFICATION.md](docs/PHYSICS-VERIFICATION.md).
 
 | Test | Result |
 | --- | --- |
