@@ -10,7 +10,7 @@ LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이�
 | --- | --- |
 | Project ID | PKPilot0022 |
 | Engine | GEISLI Engine v1.0 |
-| Release (this branch) | R1.0.0-rc.1 — **P0 · P1 · P2 구현 완료** |
+| Release (this branch) | **R1.0.0-rc.1 — P0 ~ P6 구현 완료 (Release Candidate)** |
 | Branch | `feat/r1-optical-workbench` |
 | Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest |
 | Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`) |
@@ -22,18 +22,19 @@ LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이�
 ```bash
 npm install
 npm run dev       # http://127.0.0.1:5173
-npm test          # 64 physics/geometry/schema tests
+npm test          # 95 physics / detector / sweep / schema tests
 npm run build     # tsc --noEmit + vite build  →  dist/
 npm run preview   # 정적 빌드 미리보기
-npm run bench     # 헤드리스 10,000-ray 벤치마크 (vite-node)
+npm run bench     # 10k / 100k / 1M 헤드리스 벤치마크 (vite-node)
+npm run e2e       # Playwright/Chromium E2E (GitHub Pages subpath)
 ```
 
 `npm run build` 산출물은 서버 없이 동작합니다. 외부 CDN·외부 API·COOP/COEP 헤더에 의존하지 않으며,
-모든 라이브러리가 번들에 포함됩니다.
+모든 라이브러리가 번들에 포함됩니다. 최초 로딩 이후 네트워크 연결이 필요 없습니다.
 
 ---
 
-## 구현 범위 (P0 – P2)
+## 구현 범위 (P0 – P6)
 
 ### P0 — Foundation
 - Vite + React + TypeScript + Three.js + Vitest 구성, `npm run build` / `npm test` 동작.
@@ -61,8 +62,55 @@ npm run bench     # 헤드리스 10,000-ray 벤치마크 (vite-node)
 - **LED Distribution Mode**: Lambertian · Generalized Lambertian(반치각·Cut-off 분리) · Uniform ·
   Custom CSV(`theta_deg,phi_deg,relative_intensity`) 임포트, 입체각 가중치·검증, 총 입력 광속 정규화.
 - **3D Engineering Workbench Viewer**: Perspective/Orthographic, Top/Side/Front, Orbit·Pan·Zoom,
-  LGP 투명도, Reflector·Ray 가시성, 6가지 광선 색상 모드, 광선 클릭 픽킹, 카메라 이동이 해석 결과에
-  영향을 주지 않는 구조.
+  LGP 투명도, Reflector·Ray 가시성, 6가지 광선 색상 모드, 광선 클릭 픽킹.
+
+### P3 — WO-04 Virtual Detector · WO-05 Optical Analysis Workbench
+- **Non-invasive Virtual Detector 4종**: YZ Plane(입광 거리별 단면) · XY Surface(상부 광유출) ·
+  XZ Section(두께 방향) · Entrance(입광면). Detector는 광선 경로·에너지 수지에 영향을 주지 않습니다.
+- **Detector Parameters**: Position · Detection Area · Grid Resolution(2…256 × 2…256) ·
+  Crossing Direction(Forward / Backward / Net) · Ray Classification Filter · Source ID Filter ·
+  고정 Heatmap 색상 범위.
+- **Primary Detector**: `X = Shading Length` 자동 연동(차폐 길이 변경 시 함께 이동) + 수동 위치 변경.
+  광량은 **Power(W) / Power Density(W/mm²)** 로만 표시하며 출광면 휘도(Luminance)로 표기하지 않습니다.
+- **필수 KPI 전체**: Initial / Coupling / Guided Power, Detector Power Density,
+  Min/Max Uniformity(ROI · Grid · Ray Count 기록), Hot Spot Ratio, CV,
+  Optical Mixing Distance(사용자 Threshold · 연속 구간 조건 · 통계적 Noise 표시),
+  Reflector-assisted Coupling(Direct와 중복 집계 없음), Top/Bottom/Side Leakage,
+  Absorbed/Residual, Energy Balance Error.
+- **시각화 8종**: 2D Detector Heatmap(고정 Colorbar 범위) · LED Pitch Line Profile ·
+  Thickness Line Profile · Angular Distribution · X-position vs Uniformity ·
+  X-position vs Guided Power · Optical Energy Budget · Ray Classification Distribution.
+
+### P4 — WO-06 Parameter Sweep
+- **Angular Sweep**: Horizontal θ · Vertical φ(단일 광선 빔 방향), Horizontal/Vertical Distribution
+  Half-angle(LED 배광 반치각) — Start/End/Step.
+- **Geometry Sweep**: LED Pitch · LED–LGP Air Gap · LED Z Offset · LGP Thickness · Shading Length ·
+  Reflector Air Gap · Reflector Extension · Reflectance.
+- **Sweep Analysis**: 1D/2D Sweep · Case Ranking · Multi-case Line Profile Overlay ·
+  KPI Comparison Table · Parameter Heatmap · Best Case(목적함수 + 제약조건, 광효율/균일도 Trade-off) ·
+  동일 입력 광속 정규화 · Sweep Progress/Cancel · CSV Export.
+
+### P5 — WO-07~09 Workbench · Performance · Persistence
+- **Layout**: 좌측 패널 폭 Resize / Collapse, 하단 패널 높이 Resize / Collapse.
+- **Parameters**: 모든 신규 파라미터에 단위 · 유효 범위 · Tooltip 제공.
+- **3D Viewport**: Section / Clipping View(X 평면 슬라이더), LGP · Reflector · Detector · Ray 가시성,
+  Perspective/Orthographic, Top/Side/Front.
+- **Simulation Preset**: Interactive 100–1,000 · Preview 10,000 · Standard 100,000 · Precision 1,000,000.
+  실제 벤치마크로 지원 범위·처리량·취소·메모리·Seed 재현성을 확인했습니다.
+- **Persistence**: Project JSON Import/Export(Schema Validation) + 브라우저 LocalStorage
+  자동 저장/명시적 Snapshot 저장/복원.
+- **Export**: Project JSON · LED Distribution CSV · Detector Map CSV · Line Profile CSV ·
+  Sweep CSV · Analysis Chart PNG · 3D Viewport PNG.
+
+### P6 — WO-10 Physics Verification & Release Candidate
+- **PHY-01 ~ PHY-15 전체 Vitest 통과**(PHY-12 Detector Crossing 포함). Detector 관측값은 비흡수
+  관측이므로 최종 에너지 수지에 중복 합산되지 않습니다.
+- **Benchmark**: 10k / 100k / 1M 실측 시간·처리량·Heap.
+- **GitHub Pages Subpath Build**: `npm run build` 산출물을 `/PKPilot0022/`에 서빙해 검증.
+- **Playwright/Chromium E2E**: Light/Dark, Detector Heatmap, Mixing Distance, 1D/2D Sweep,
+  Project Export/Import, Local Snapshot, Cancel, 콘솔 에러 0, 외부 호스트 요청 0 — **25/25 PASS**.
+- **Docs**: `README.md`, `docs/PERFORMANCE.md`, `PHYSICS-VERIFICATION.md`, `RELEASE-NOTES.md`,
+  `KNOWN-LIMITATIONS.md`, `GEISLI-ENGINE-API.md`, `PROJECT-SCHEMA.md`, `USER-GUIDE.md` 최신 실측치 반영.
 
 ---
 
@@ -76,15 +124,18 @@ src/
 │   ├── constants.ts   # Surface ID, 재질, 수치 한계
 │   ├── optics.ts      # Snell · Fresnel · TIR · Beer–Lambert · Lambertian
 │   ├── geometry.ts    # Scene 빌더 + Analytical intersection
-│   ├── project.ts     # Versioned Project JSON + 검증 + 기본 데모
+│   ├── project.ts     # Versioned Project JSON + Detector/Analysis 스키마 + 검증
+│   ├── detector.ts    # Non-invasive Detector 누적기 + 가상 X-scan
+│   ├── analysis.ts    # KPI · Uniformity · Mixing Distance · Line/Angular Profile
+│   ├── sweep.ts       # 1D/2D Parameter Sweep · Ranking · CSV
 │   ├── distribution.ts# 배광 모델 · 정규화 · CSV
 │   ├── emission.ts    # 결정론적 방출 계획 · 팬 · PRNG
 │   └── tracer.ts      # Non-sequential branching tracer + 에너지 회계
-├── worker/            # trace.worker.ts — 대규모 연산/진행률/취소
+├── worker/            # trace.worker.ts — 대규모 연산/진행률/취소/Sweep
 ├── viewport/          # Workbench(Three.js) + React 래퍼
 ├── render/colors.ts   # 광선 색상 모드 · 범례
-├── components/        # Header · LeftPanel · RightPanel · BottomPanel · About
-├── state/             # 뷰/모드 상태 · Worker 클라이언트
+├── components/        # Header · Panels · AnalysisPanel · SweepPanel · charts · About
+├── state/             # 상태 · Worker 클라이언트 · storage · exports
 └── styles/            # HD2Lab 토큰 · 워크벤치 레이아웃
 ```
 
@@ -95,7 +146,8 @@ src/
 
 ## Physics verification (요약)
 
-`npm test` — 66 tests / 3 files. 상세 수치는 [docs/PHYSICS-VERIFICATION.md](docs/PHYSICS-VERIFICATION.md).
+`npm test` — **95 tests / 5 files**, 전체 통과. 상세 수치는
+[docs/PHYSICS-VERIFICATION.md](docs/PHYSICS-VERIFICATION.md).
 
 | Test | Result |
 | --- | --- |
@@ -109,16 +161,28 @@ src/
 | PHY-08 Specular | 반사각 = 입사각 |
 | PHY-09 Lambertian | E[cosθ] = 0.6667 ± (N=200k) |
 | PHY-10 Beer–Lambert | exp(−αL) 일치 |
-| PHY-11 Multi-bounce | |dz| 보존, 2t/|dz| 경로 일치 |
-| PHY-13 Energy | 결정론 1e-12, 10k rays 1.2e-12 (요구 0.1 %) |
+| PHY-11 Multi-bounce | \|dz\| 보존, 2t/\|dz\| 경로 일치 |
+| PHY-12 Detector crossing | 단일 통과 1회 집계, 비침투(경로·에너지 불변), 수지 미합산, 필터·자동 위치 |
+| PHY-13 Energy | 결정론 1e-12, 10k rays 1e-14 (요구 0.1 %) |
 | PHY-14 Distribution | ∫I dΩ 정규화 = 1, 배광 무관 총 광속 5.000 W |
 | PHY-15 Reproducibility | 동일 Seed → 바이트 단위 동일 버퍼 |
 
-**성능**: 10,000 rays / 504,299 segments / 약 0.5 s (Node, 1 core) — 18,000–21,000 rays/s.
+---
 
-**정적 배포 검증**: `dist/`를 `/PKPilot0022/` 하위 경로에 두고 Chromium으로 로드 —
-캔버스·Worker·파비콘·KPI 정상, **외부 호스트 요청 0건**, 페이지 오류 0건
-(`scripts/subpath-check.py`, 결과 `screenshots/09-subpath-check.png`).
+## Performance (실측)
+
+환경: Linux x64, Node v20.18.1, 단일 코어, `vite-node`(JIT 워밍업 포함), Detector 계측 포함.
+상세·재현 방법은 [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+| Preset | Rays | Elapsed | Throughput | Segments | Heap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Interactive | 1,000 | < 0.2 s | ~8k–15k/s | ~50k | < 20 MB |
+| Preview | 10,000 | 1.27 s | 7,892 rays/s | 504,299 | 19 MB |
+| Standard | 100,000 | 8.03 s | 12,458 rays/s | 4,210,667 | 48 MB |
+| Precision | 1,000,000 | 65.40 s | 15,289 rays/s | 33,331,897 | 332 MB |
+
+- 렌더 버퍼는 연산 광선과 분리되어 10,000 ray 분량으로 샘플링됩니다(1M에서 stride 100).
+- 취소는 Worker 청크(1,000–1,500 rays) 사이에서 처리되며, Sweep은 Case 사이에서 처리됩니다.
 
 ---
 
@@ -127,6 +191,22 @@ src/
 `vite.config.ts`의 `base: './'`로 GitHub Pages 하위 경로(`/<repo>/`)에서 그대로 동작합니다.
 워크플로는 `docs/ci.yml.example`에 보관합니다. (조직 권한상 `.github/workflows/`는 저장소 생성 직후
 푸시하지 않고, Pages 활성화 후 사용자가 등록합니다.)
+
+E2E는 `scripts/e2e.py`가 `dist/`를 `test-site/PKPilot0022/`로 복사해 실제 GitHub Pages 하위 경로를
+재현하고 Chromium으로 검증합니다(결과: `docs/e2e-results.txt`).
+
+---
+
+## Known limitations (요약)
+
+- R1은 광추출 패턴·Diffuser·Prism Sheet가 없는 **이상적 평면 LGP**를 해석합니다. Top/Bottom 누설이
+  거의 0이고 단면 누설이 큰 것은 정상이며, 이 결과를 실제 BLU 출광면 휘도 균일도로 해석하면 안 됩니다.
+- Headline Uniformity는 **ROI 끝단 X 단면의 Y 프로파일**로 평가합니다. Primary Detector는 WO-04 §8.3에
+  따라 Shading Length에 놓이므로 그 지점의 Min/Max는 광혼합이 덜 된 낮은 값입니다(별도 기록).
+- 편광·분광·회절·표면 산란(BSDF)·광추출 패턴은 R1 제외 범위입니다.
+- 1,000,000-ray Precision은 CPU에서 약 65초가 걸립니다(진행률·취소 지원).
+
+전체 목록은 [docs/KNOWN-LIMITATIONS.md](docs/KNOWN-LIMITATIONS.md).
 
 ---
 

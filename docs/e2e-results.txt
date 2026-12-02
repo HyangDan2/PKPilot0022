@@ -1,0 +1,25 @@
+PASS	App boots from /PKPilot0022/ subpath	http://127.0.0.1:59631/PKPilot0022/
+PASS	3D viewport canvas is mounted	
+PASS	Default project loaded	
+PASS	Detector heatmap canvas present	
+PASS	Heatmap actually draws detector data	2311 opaque samples
+PASS	Mixing distance is reported	23.91 mm
+PASS	Uniformity basis records ROI · grid · rays	
+PASS	Energy balance is closed	
+PASS	Detector selector switches the heatmap	
+PASS	Detector visibility toggle works	
+PASS	Section / clipping slider appears	
+PASS	Dark theme applies	dark
+PASS	1D sweep produces case ranking	3 rows
+PASS	Best case card is shown	
+PASS	Sweep CSV downloads with KPI columns	
+PASS	2D sweep produces a parameter heatmap	9 rows
+PASS	Project JSON export carries detectors	
+PASS	Project JSON export carries analysis settings	
+PASS	Project JSON import restores geometry	30
+PASS	Local snapshot save/restore works	30
+PASS	Repeated simulations keep memory bounded	heap growth 0.0 MB
+PASS	Simulation cancel returns the UI to idle	
+PASS	No external host requests	[]
+PASS	No HTTP errors	[]
+PASS	No console errors	[]

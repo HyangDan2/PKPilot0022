@@ -181,3 +181,101 @@ theta_deg,phi_deg,relative_intensity
 - 동일 `(theta, phi)` 중복은 경고 후 마지막 값이 사용됩니다.
 - 누락된 격자 셀은 0으로 방출됩니다(경고 표시).
 - 상대 광도는 입체각 가중(`I·cosφ·Δθ·Δφ`)으로 정규화되어 샘플링 확률로 변환됩니다.
+
+---
+
+## P3 확장 — `detectors[]` · `analysis` · `savedCases[]`
+
+스키마 버전은 `1.0.0`을 유지하며, 아래 필드는 append-only로 추가되었습니다. P0–P2 파일을 불러오면
+`detectors`/`analysis`/`savedCases`가 기본값으로 보정됩니다.
+
+### `detectors[]`
+
+| 필드 | 타입 | 기본값 | 설명 |
+| --- | --- | --- | --- |
+| `id` | string | `det-primary` 등 | 고유 ID |
+| `name` | string | 표시 이름 | — |
+| `type` | enum | `yz-plane` | `yz-plane` · `xy-surface` · `xz-section` · `entrance` |
+| `enabled` | bool | true | 시뮬레이션 포함 여부 |
+| `primary` | bool | 1개만 true | KPI 요약 기준 Detector |
+| `autoPosition` | bool | true | Geometry/Shading 연동 |
+| `position` | mm | type별 | normal 축 위치 |
+| `area` | `{u,v}` | type별 | in-plane 크기 (mm) |
+| `grid` | `{nu,nv}` | 60×12 / 60×60 | 2…256 정수 |
+| `crossings` | enum | `net` | `forward` · `backward` · `net` |
+| `classificationFilter` | `'all'` \| string[] | `'all'` | 최종 광선 분류 필터 |
+| `sourceFilter` | `'all'` \| number[] | `'all'` | LED index 필터 |
+| `colorRange` | `{min,max}` \| null | null | 고정 Heatmap 범위 (W/mm²) |
+
+기본 4종:
+
+| id | type | position | area (u×v) | grid |
+| --- | --- | --- | --- | --- |
+| `det-primary` | `yz-plane` | `shading.length` (2 mm) | 30 × 1.5 | 60 × 12 |
+| `det-top` | `xy-surface` | `thickness/2` (0.75 mm) | 30 × 30 | 60 × 60 |
+| `det-section` | `xz-section` | 0 mm | 30 × 1.5 | 60 × 12 |
+| `det-entrance` | `entrance` | 0 mm | 30 × 1.5 | 60 × 12 |
+
+### `analysis`
+
+| 필드 | 기본값 | 설명 |
+| --- | --- | --- |
+| `roiStartX` / `roiEndX` | 2 / 30 mm | Uniformity 평가 ROI |
+| `uniformityThreshold` | 0.75 | Mixing Distance 판정 Min/Max |
+| `mixingConsecutive` | 3 | 연속 만족 station 수 |
+| `minCellRays` | 3 | Uniformity 포함 최소 교차 수 |
+| `xScanStations` | 32 | 가상 X 단면 수 (4…400) |
+| `xScanBins` | 40 | X 단면 Y 분해능 (4…256) |
+
+### `savedCases[]`
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `id` | string | Case ID |
+| `name` | string | 표시 이름 |
+| `createdAt` | ISO string | 저장 시각 |
+| `note` | string | 요약 (η · U) |
+| `metrics` | JSON | `{a,b,couplingEfficiency,uniformity,guidedPower,mixingDistance,rays}` |
+
+### 검증 규칙 (P3 추가)
+
+- Detector `id` 중복 금지, `primary`는 최대 1개.
+- `grid.nu/nv`는 2…256 정수.
+- `crossings`는 `forward` / `backward` / `net`.
+- `analysis.uniformityThreshold`는 (0, 1], `xScanStations` 4…400, `xScanBins` 4…256.
+- Detector가 하나도 없으면 Entr/기본 KPI를 계산할 수 없으므로 `parseProject`가 기본 Detector를 보충합니다.
+
+### 예시
+
+```json
+{
+  "schemaVersion": "1.0.0",
+  "detectors": [
+    {
+      "id": "det-primary",
+      "name": "Primary Detector (YZ)",
+      "type": "yz-plane",
+      "enabled": true,
+      "primary": true,
+      "autoPosition": true,
+      "position": 2,
+      "area": { "u": 30, "v": 1.5 },
+      "grid": { "nu": 60, "nv": 12 },
+      "crossings": "net",
+      "classificationFilter": "all",
+      "sourceFilter": "all",
+      "colorRange": null
+    }
+  ],
+  "analysis": {
+    "roiStartX": 2,
+    "roiEndX": 30,
+    "uniformityThreshold": 0.75,
+    "mixingConsecutive": 3,
+    "minCellRays": 3,
+    "xScanStations": 32,
+    "xScanBins": 40
+  },
+  "savedCases": []
+}
+```

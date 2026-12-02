@@ -191,3 +191,177 @@ Fresnel 인터페이스에서 R·T 두 branch로 나눕니다. 임계 파워 미
 | `relativeError` | `balanceError / initial` |
 
 회계 항등식: `initial = top + bottom + side + absorbed + terminated + residual`.
+
+---
+
+## 7. Virtual Detector (WO-04)
+
+```ts
+import {
+  resolveDetector,
+  resolveDetectors,
+  createDetectionResult,
+  DetectorRecorder,
+  primaryGrid,
+  detectorPower,
+  cellCentre,
+} from './engine/detector';
+```
+
+### `resolveDetector(project, config): ResolvedDetector`
+저장된 Detector 설정을 현재 Geometry에 대해 해석합니다. `autoPosition`이면 다음이 자동 적용됩니다.
+
+| type | normal | position | area |
+| --- | --- | --- | --- |
+| `yz-plane` | +X | `shading.length` | LGP W × T |
+| `xy-surface` | +Z | `thickness / 2` | LGP L × W |
+| `xz-section` | +Y | `0` | LGP L × T |
+| `entrance` | +X | `0` (고정) | LGP W × T |
+
+### `DetectorRecorder`
+광선 추적 중 Segment 단위로 호출되는 누적기입니다.
+
+```ts
+const recorder = new DetectorRecorder(project);
+recorder.beginRay(ray.sourceId);
+recorder.segment(ax, ay, az, bx, by, bz, power, lengthMm, inLgp);
+recorder.endRay(classification);      // 최종 분류 필터 적용 후 commit
+const detection = recorder.result;     // DetectionResult
+```
+
+- Detector 교차는 광선별 로그(재사용 TypedArray)에 버퍼링되고, 광선 종료 시 최종 분류 기준으로
+  필터링되어 커밋됩니다.
+- X-scan은 전역 누적이며 즉시 커밋됩니다.
+- **어떤 값도 광선 파워·경로·에너지 수지를 변경하지 않습니다.**
+
+### `detectorPower(grid)`
+```ts
+{ forward: number; backward: number; net: number }   // W
+```
+
+### `primaryGrid(detection)`
+`id === 'det-primary'` 또는 첫 Detector를 반환합니다.
+
+### `DetectionResult`
+```ts
+interface DetectionResult {
+  detectors: DetectorGrid[];
+  xScan: XScanGrid;   // 32 stations × 40 Y bins (기본)
+}
+```
+
+---
+
+## 8. Optical Analysis (WO-05)
+
+```ts
+import {
+  computeKpi,
+  uniformityStats,
+  roiUniformity,
+  xScanSeries,
+  mixingDistance,
+  profileAlongU,
+  profileAlongV,
+  angularHistogram,
+} from './engine/analysis';
+```
+
+### `computeKpi(result: TraceResult, project): KpiReport`
+TraceResult의 `energy`, `summary`, `detection`으로부터 모든 필수 KPI를 계산합니다.
+
+주요 필드:
+
+```ts
+interface KpiReport {
+  initialPower; coupledPower; couplingEfficiency;
+  directCoupledPower; reflectorCoupledPower; reflectorAssistedFraction;
+  detector: { power; powerDensity; rayCount; ... } | null;
+  guidedPower; guidedPowerDensity;
+  uniformity: UniformityStats | null;       // ROI 끝단 Y 프로파일
+  uniformityStationX; uniformityBins;
+  detectorUniformity: UniformityStats | null; // Primary Detector grid
+  mixing: { distanceMm; threshold; consecutive; noiseRel; achieved };
+  leakage; absorbed; residual; terminated;
+  energyBalanceError; energyBalanceRelError;
+}
+```
+
+### `roiUniformity(detection, project)`
+ROI 끝단(station X ≤ `roiEndX`)의 Y 프로파일에서 Min/Max Uniformity, CV, Hot Spot, Noise를 계산합니다.
+
+### `uniformityStats(grid, project, minCellRays?)`
+Detector grid 기반 통계. `yz-plane`/`entrance`는 Z를 적분한 Y-column, 그 외는 2D cell 기준입니다.
+
+### `xScanSeries(detection, project)`
+station별 `{ x, uniformity, guidedPower, raysPerBin, relNoise }`.
+
+### `mixingDistance(detection, project)`
+사용자 Threshold를 `mixingConsecutive` station 연속 만족하는 최초 X. 미달이면 `distanceMm = null`,
+`achieved = false`.
+
+### `profileAlongU(grid)`, `profileAlongV(grid)`
+LED Pitch(Y) / Thickness(Z) 방향 Line Profile `{ values, centres }`.
+
+---
+
+## 9. Parameter Sweep (WO-06)
+
+```ts
+import {
+  SWEEP_PARAMS,
+  axisValues,
+  caseCount,
+  applySweepValue,
+  createBeamCaseRays,
+  buildSweepCase,
+  executeSweepCase,
+  runSweep,
+  rankSweep,
+  sweepCsv,
+  defaultSweepConfig,
+} from './engine/sweep';
+```
+
+### `SWEEP_PARAMS`
+12개 파라미터 정의(θ, φ, halfH, halfV, pitch, airGap, ledZOffset, thickness, shadingLength,
+reflectorAirGap, reflectorExtension, reflectance). 각 항목은 label · unit · min/max · 기본 start/end/step ·
+kind(`ray-angle` | `distribution` | `geometry`)를 가집니다.
+
+### `axisValues(spec): number[]`
+Start/End/Step을 포함 범위로 확장합니다(최대 80개).
+
+### `buildSweepCase(project, config, a, b): { project, rays }`
+Case 프로젝트와 광선 계획을 만듭니다. θ/φ Case는 `createBeamCaseRays`로 고정 각도 빔을 생성합니다.
+
+### `executeSweepCase(project, config, index, a, b): SweepCaseResult`
+Case 추적 + KPI + Primary Y Profile을 반환합니다(광선 경로는 저장하지 않음).
+
+### `runSweep(project, config, { onCase, shouldCancel })`
+동기 실행(테스트/벤치마크). Worker는 동일 로직을 Case 사이 `await tick()`으로 구동합니다.
+
+### `rankSweep(result)`
+목적함수 점수와 제약조건으로 `rank`, `feasible`, `bestIndex`를 계산합니다.
+
+- `coupling` | `uniformity` | `guided` | `mixing` | `balanced`
+- `balanced = 0.35·U + 0.25·η + 0.2·(P/Pmax) + 0.2·(1 − mixing/maxMixing)`
+
+### `sweepCsv(result): string`
+Case Ranking · KPI · 제약조건 충족 여부 · Best 표시를 포함한 CSV.
+
+---
+
+## 10. Worker protocol (P6)
+
+| type | direction | payload |
+| --- | --- | --- |
+| `distribution` | main → worker | project, rayCount, seed |
+| `single` / `fan` / `ray-detail` | main → worker | project, ray / fan / rayIndex |
+| `sweep` | main → worker | project, SweepConfig |
+| `cancel` | main → worker | id |
+| `progress` | worker → main | done, total |
+| `done` | worker → main | TraceResult, paths, cancelled |
+| `sweep-done` | worker → main | SweepResult, cancelled |
+| `error` | worker → main | message |
+
+`TraceResult.detection`은 `done` 응답에 포함되며, Worker는 청크별 `DetectionResult`를 합산합니다.

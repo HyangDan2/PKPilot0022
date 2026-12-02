@@ -1,4 +1,4 @@
-# LUMINÉA User Guide (R1.0.0-rc.1 · P0–P2)
+# LUMINÉA User Guide (R1.0.0-rc.1 · P0–P6)
 
 ## 1. 화면 구성
 
@@ -123,3 +123,125 @@ theta_deg,phi_deg,relative_intensity
 | 광선이 클릭되지 않음 | `표시` 광선만 픽킹 대상입니다. `표시` 값을 늘리세요 |
 | 결과가 변하지 않음 | 프로젝트/배광 변경 후 자동 재실행됩니다. `실행`을 눌러도 됩니다 |
 | 느림 | `Ray count`를 낮추거나 `Interactive(1,000)` 프리셋을 사용하세요 |
+
+---
+
+## 7. 하단 Workbench 탭
+
+하단 패널은 **Rays · Analysis · Sweep** 세 탭으로 구성됩니다. 헤더 우측 `⌄` 버튼으로 접고 펼칠 수
+있으며, 상단 손잡이를 드래그해 높이를 바꿀 수 있습니다. 좌측 패널은 오른쪽 경계를 드래그해 폭을
+조절하고 `⟨` 로 접습니다.
+
+### Rays
+기존 Single Ray · Fan Ray · LED Distribution 모드입니다. 결과는 우측 KPI · Ray Inspector에 표시됩니다.
+
+### Analysis
+- **Detector selector**(상단 4개 버튼): YZ Plane · XY Surface · XZ Section · Entrance 중 선택.
+- **KPI 요약**: Coupling, Direct/Reflector, Guided Power, Power Density, ROI 끝단 Uniformity,
+  CV · Hot Spot, Mixing Distance(Threshold · Noise), Leakage, Absorbed/Residual, Energy Balance.
+- **Uniformity basis**: ROI X 범위 · 평가 station X · Y bins · Ray Count · Noise를 함께 표시합니다.
+- **Heatmap colour range**: `Fixed range`를 켜고 Min/Max(W/mm²)를 고정하면 Case 비교 시 색상 스케일이
+  바뀌지 않습니다. `Auto`는 데이터 최대값 기준입니다.
+- **8종 차트**: Detector Heatmap · LED Pitch Profile(Y) · Thickness Profile(Z) · Angular Distribution ·
+  X vs Uniformity · X vs Guided Power · Optical Energy Budget · Ray Classification.
+- 각 차트의 `PNG` 버튼으로 이미지를 저장합니다.
+
+### Sweep
+1. `1D Sweep` 또는 `2D Sweep`을 선택합니다.
+2. `Parameter A`(필요 시 `Parameter B`)를 고르고 Start · End · Step을 입력합니다.
+3. `Objective`(Balanced / Coupling / Uniformity / Guided / Mixing)와 `Rays / case`를 정합니다.
+4. 필요하면 `Min uniformity` · `Max mixing` 제약을 켭니다.
+5. `Sweep 실행` → Case Ranking 표, Best Case 카드, Trade-off 산점도, Parameter Heatmap,
+   Multi-case Line Profile Overlay가 표시됩니다.
+6. `Sweep CSV` · `Apply to project` · `Save case`를 사용할 수 있습니다.
+
+> 모든 Case는 동일 Ray Count · 동일 Seed · 동일 총 입력 광속으로 실행됩니다. Case 수 × Ray Count가
+> 총 연산량이며, 400 Case를 넘으면 실행 버튼이 비활성화됩니다.
+
+---
+
+## 8. Detector 설정
+
+좌측 `Detector` 섹션:
+
+| 항목 | 설명 |
+| --- | --- |
+| Active detector | 편집할 Detector 선택 |
+| Enabled | 시뮬레이션 포함 |
+| Primary | KPI 요약 기준(1개만) |
+| Auto position | YZ는 `X = Shading Length`, XY는 상부면 Z = T/2, Entrance는 X = 0 |
+| Position | normal 축 위치(mm). 수정 시 Auto가 해제됩니다 |
+| Grid nu × nv | 누적 분해능(2…256) |
+| Area u × v | Detector 사각형 크기(mm) |
+| Crossing direction | Net(forward−backward) / Forward / Backward |
+| Ray classification filter | 최종 분류 기준 필터 |
+| Source ID filter | 특정 LED만 집계 |
+
+> Detector는 **비침투**입니다. 광선을 막거나 흡수하지 않으며, 관측 유량은 에너지 수지에 더해지지
+> 않습니다. 표시되는 값은 Power(W) / Power Density(W/mm²)이며, 출광면 휘도가 아닙니다.
+
+### Analysis 설정
+- `ROI start/end`: Uniformity 평가 X 범위.
+- `Uniformity threshold`: Mixing Distance 판정 Min/Max.
+- `Consecutive`: 연속으로 만족해야 하는 station 수.
+- `Min cells rays`: Uniformity에 포함할 최소 교차 수(노이즈 억제).
+- `X-scan stations/bins`: Mixing Distance와 X-profile 해상도.
+
+---
+
+## 9. 3D Viewport 추가 기능
+
+| 동작 | 방법 |
+| --- | --- |
+| Section / Clipping | `Section` 토글 + X 슬라이더 |
+| LGP 표시 | `LGP` 토글 |
+| Detector 표시 | `Det` 토글 |
+| Reflector 표시 | `Refl` 토글 |
+| 광선 표시 | `Rays` 토글 |
+| Fit | `Fit` 버튼 |
+| 시점 | `Iso` / `Top` / `Side` / `Front`, `Persp` / `Ortho` |
+
+Section은 X 평면 전역 클리핑입니다. 카메라 이동·클리핑은 해석 결과에 영향을 주지 않습니다.
+
+---
+
+## 10. 저장 · 내보내기
+
+### 프로젝트
+- `프로젝트 → 프로젝트 JSON 저장/불러오기` — Schema Validation 후 로드합니다.
+- `프로젝트 → 로컬에 저장 (브라우저)` — LocalStorage에 Snapshot(최대 12개).
+- `프로젝트 → 최근 로컬 저장본 복원` / `자동 저장본 복원`.
+- 모든 변경은 0.7 s debounce로 자동 저장됩니다.
+
+### 내보내기
+| 항목 | 위치 |
+| --- | --- |
+| Project JSON | 프로젝트 메뉴 |
+| 3D Viewport PNG | 내보내기 메뉴 |
+| KPI CSV | 내보내기 메뉴 / Analysis |
+| Detector Map CSV | 내보내기 메뉴 / Analysis |
+| LED Distribution CSV | 내보내기 메뉴 |
+| Line Profile CSV | Analysis |
+| Sweep CSV | Sweep 탭 |
+| Analysis Chart PNG | 각 차트의 `PNG` 버튼 |
+
+---
+
+## 11. Preset · 단축키 · 제한
+
+| Preset | Ray Count | 실측 시간(참고) |
+| --- | ---: | ---: |
+| Interactive | 1,000 | < 0.2 s |
+| Preview | 10,000 | 1.3 s |
+| Standard | 100,000 | 8.0 s |
+| Precision | 1,000,000 | 65 s |
+
+| 키 | 동작 |
+| --- | --- |
+| `R` | 현재 모드 재실행 |
+| `0` / `1` / `2` / `3` | Iso / Top / Side / Front |
+| `Esc` | 광선 선택 해제 |
+
+- 1M은 진행률·취소를 지원하지만 시간이 오래 걸립니다.
+- 광선 표시 수(`표시`)는 렌더링만 제한하며 연산 광선 수와 무관합니다.
+- 상세 한계는 [KNOWN-LIMITATIONS.md](KNOWN-LIMITATIONS.md)를 참조하세요.

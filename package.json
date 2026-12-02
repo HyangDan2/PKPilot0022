@@ -10,8 +10,11 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "vite-node scripts/benchmark.ts",
+    "e2e": "python3 scripts/e2e.py"
   },
+  "//": "Static-only: no runtime server, no external API. Playwright is installed in the host environment.",
   "dependencies": {
     "react": "18.3.1",
     "react-dom": "18.3.1",

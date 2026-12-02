@@ -156,3 +156,64 @@ branch가 Min-power Threshold 미만이면 추적하지 않고 `residual`에 기
 
 Detector는 P3(WO-04)에서 구현합니다. 스키마에는 `detectors: []` 슬롯만 예약되어 있으며, 통과 광량은
 비흡수성 관측값이므로 최종 에너지 수지에 중복 합산하지 않는 정책을 사용할 예정입니다.
+
+---
+
+## 12. Virtual Detector (P3)
+
+Detector는 장면의 Surface 목록에 포함되지 않는 **관측 전용 사각 평면**입니다. 따라서 교차 계산은
+광선 전파에 영향을 주지 않고, 흡수·반사 에너지도 발생시키지 않습니다.
+
+```
+법선 축 a, 위치 p, in-plane 축 u/v, 범위 [u0,u1]×[v0,v1]
+
+segment A → B:
+  if A[a] < p ≤ B[a]  → forward crossing (+normal)
+  if A[a] > p ≥ B[a]  → backward crossing (−normal)
+  t = (p − A[a]) / (B[a] − A[a])
+  u = A[u] + t(B[u] − A[u]),  v = A[v] + t(B[v] − A[v])
+  hit ⟺ u0 ≤ u ≤ u1 ∧ v0 ≤ v ≤ v1
+```
+
+- 교차 파워는 Segment 시작 파워에 Beer–Lambert 감쇠 `exp(−α·L·t)`를 적용합니다.
+- Cell index는 `iv·nu + iu`이며, 격자 경계는 마지막 셀로 클램프합니다.
+- 광선별 교차는 최종 분류가 결정된 뒤 Classification/Source Filter를 적용해 커밋합니다.
+- **관측 유량은 에너지 수지에 포함하지 않습니다.** `initial = Σ(leakage + absorbed + terminated + residual)`
+  는 Detector 유무와 무관하게 성립합니다.
+
+### X-scan
+`xScanStations`개의 가상 평면을 X 방향으로 배치하고, 각 평면의 Y bin에 forward/backward 유량을
+누적합니다. `GuidedPower(X) = Σ forward − Σ backward`, `Uniformity(X) = min/max(forward bins)`입니다.
+X-scan은 Mixing Distance·X-profile의 원천입니다.
+
+---
+
+## 13. KPI 정의 (P3)
+
+| KPI | 수식 |
+| --- | --- |
+| Coupling Efficiency | `Σ T_entrance / Σ P_input` |
+| Direct Coupling | 입광 시점까지 반사판 반사가 없는 결합 광속 |
+| Reflector-assisted | 입광 시점까지 반사판 반사를 ≥1회 거친 결합 광속 (Direct와 배타) |
+| Guided Power | `Detector.forward − Detector.backward` (crossing mode에 따름) |
+| Power Density | `Guided Power / Detector Area` [W/mm²] |
+| Uniformity (min/max) | ROI 끝단 station의 Y bin forward 유량 `min / max` |
+| CV | `σ / μ` of 그 분포 |
+| Hot Spot Ratio | `max / μ` |
+| Mixing Distance | `min{ X : U(X') ≥ threshold for N consecutive stations }` |
+| Energy Balance Error | `(Initial − Accounted) / Initial` |
+
+- Uniformity는 **광학 Power Density 분포**이며, BLU 출광면 Luminance가 아닙니다.
+- Primary Detector는 `X = Shading Length`에 자동 배치됩니다(WO-04 §8.3). 이 위치의 Uniformity는
+  광혼합이 진행 중인 값이며, Headline Uniformity는 ROI 끝단 단면에서 평가합니다.
+- 통계적 Noise는 `1/√(rays per cell)`로 표시하며, Mixing Distance 판정에 미치는 영향을 함께 보여줍니다.
+
+---
+
+## 14. Parameter Sweep (WO-06)
+
+- 모든 Case는 **동일한 총 입력 광속**(`powerPerLed × LED count`)과 **동일 Ray Count / Seed**를 사용합니다.
+- `θ`/`φ` Case는 지정 각도로 고정하고 수직 방향을 균일 fan으로 펼친 단일 광선 빔입니다.
+- `halfH`/`halfV` Case는 Generalized Lambertian 반치각을 바꾸며, 총 광속은 배광과 무관하게 유지됩니다.
+- Case Ranking은 사용자 목적함수와 제약조건으로 결정됩니다.
+  `balanced = 0.35·U + 0.25·η + 0.2·(P/Pmax) + 0.2·(1 − mixing/maxMixing)`.
