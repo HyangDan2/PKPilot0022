@@ -177,7 +177,7 @@ src/
 | Preset | Rays | Elapsed | Throughput | Segments | Heap |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Interactive | 1,000 | < 0.2 s | ~8k–15k/s | ~50k | < 20 MB |
-| Preview | 10,000 | 1.27 s | 7,892 rays/s | 504,299 | 19 MB |
+| Preview | 10,000 | 1.3–1.4 s | 7.0k–7.9k rays/s | 504,299 | 19–35 MB |
 | Standard | 100,000 | 8.03 s | 12,458 rays/s | 4,210,667 | 48 MB |
 | Precision | 1,000,000 | 65.40 s | 15,289 rays/s | 33,331,897 | 332 MB |
 

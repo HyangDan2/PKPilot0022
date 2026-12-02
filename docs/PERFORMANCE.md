@@ -16,7 +16,7 @@ npx vite-node scripts/benchmark.ts 250000
 | Preset | 목표 Ray | 실측 시간 | 처리량 | Segments | Render buffer | Heap used | 지원 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | Interactive | 100–1,000 | < 0.2 s | ~8k–15k rays/s | ~50k | 전체 | < 20 MB | ✅ |
-| Preview | 10,000 | 1.27 s | 7,892 rays/s | 504,299 | 504,299 (전체) | 19 MB | ✅ |
+| Preview | 10,000 | 1.27–1.42 s | 7,023–7,892 rays/s | 504,299 | 504,299 (전체) | 19–35 MB | ✅ |
 | Standard | 100,000 | 8.03 s | 12,458 rays/s | 4,210,667 | 416,752 (stride 10) | 48 MB | ✅ |
 | Precision | 1,000,000 | 65.40 s | 15,289 rays/s | 33,331,897 | 331,653 (stride 100) | 332 MB | ✅ |
 
