@@ -116,6 +116,10 @@ src/
 
 **성능**: 10,000 rays / 504,299 segments / 약 0.5 s (Node, 1 core) — 18,000–21,000 rays/s.
 
+**정적 배포 검증**: `dist/`를 `/PKPilot0022/` 하위 경로에 두고 Chromium으로 로드 —
+캔버스·Worker·파비콘·KPI 정상, **외부 호스트 요청 0건**, 페이지 오류 0건
+(`scripts/subpath-check.py`, 결과 `screenshots/09-subpath-check.png`).
+
 ---
 
 ## Deployment

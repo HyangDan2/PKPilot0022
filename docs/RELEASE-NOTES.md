@@ -85,4 +85,5 @@
 | `npm test` | 64 / 64 통과 |
 | `npm run build` | 성공 (gzip ~200 kB JS + 27 kB worker) |
 | 10,000-ray 에너지 수지 | 상대 오차 −1.155e-14 |
-| 데스크톱 1440×900 스크린샷 | Light / Dark / Single / Segment / Fan / Classification / About 7종 |
+| 데스크톱 1440×900 스크린샷 | Light / Dark / Single / Segment / Fan / Classification / About / Ray pick 8종 |
+| GitHub Pages 하위 경로 | `/PKPilot0022/` 로드 성공, 외부 호스트 요청 0건, 오류 0건 |
