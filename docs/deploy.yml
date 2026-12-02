@@ -1,0 +1,65 @@
+# GitHub Actions — GitHub Pages 배포 (RC2 등록 후보)
+#
+# RC2 상태: BLOCKED — 배포용 GitHub App 토큰에 `workflows` 스코프가 없어
+#   `.github/workflows/deploy.yml`로 푸시하면 원격이 다음처럼 거부합니다.
+#   "refusing to allow a GitHub App to create or update workflow
+#    .github/workflows/deploy.yml without `workflows` permission"
+# PO가 저장소 웹 UI로 이 파일을 `.github/workflows/deploy.yml`에 등록하거나,
+# `workflows` 권한이 있는 계정으로 푸시하면 활성화됩니다.
+# Pages를 활성화한 뒤 저장소 웹 UI 또는 권한이 있는 계정으로 등록하세요.
+#
+# 활성화 순서:
+#   1) 저장소 생성 후 `main` 푸시
+#   2) Settings → Pages → Source: GitHub Actions
+#   3) 이 파일을 `.github/workflows/deploy.yml`로 복사해 커밋
+#   4) Actions → Deploy LUMINÉA → Run workflow (또는 main 푸시)
+#
+# RC2 (WO-R1-RC2 §8.1) — 이 템플릿은 아래 Gate를 모두 포함합니다.
+#   TypeScript Check → Mandatory Unit Tests → Production Build → Pages Artifact → Deploy
+# GitHub App 토큰에 `workflows` 스코프가 없으면 이 파일을 .github/workflows/로 푸시할 때
+# 403이 반환됩니다. 그 경우 RC2는 이 파일을 "등록 가능한 배포 후보"로 제출하고 Pages
+# Qualification은 BLOCKED로 보고합니다.
+
+name: Deploy LUMINÉA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npx vite-node scripts/rc2-report.ts > rc2-evidence.txt
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
