@@ -194,7 +194,7 @@ export function SweepPanel({
     if (value === '1d') setConfig({ axes: [axisA] });
     else if (config.axes.length < 2) {
       setConfig({
-        axes: [axisA, { param: 'shadingLength', start: 0, end: 4, step: 1 }],
+        axes: [axisA, { param: 'airGap', start: 0, end: 0.4, step: 0.1 }],
       });
     }
   };
