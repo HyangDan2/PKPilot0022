@@ -1,4 +1,6 @@
 import { CLASSIFICATION_CODE, INTERACTION_CODE, NUMERIC, SURFACE_ID } from './constants';
+import { DetectorRecorder } from './detector';
+import type { DetectionResult } from './detector';
 import type { Scene, SurfaceDef } from './geometry';
 import { buildScene, intersectScene } from './geometry';
 import { mulberry32, mixSeed } from './emission';
@@ -292,6 +294,8 @@ interface BranchEnergy {
   absorbedTerminal: number;
   terminatedPower: number;
   coupledPower: number;
+  coupledDirectPower: number;
+  coupledReflectorPower: number;
   reflectorPower: number;
 }
 
@@ -303,6 +307,7 @@ function traceEmittedRay(
   seed: number,
   builder: TraceBufferBuilder,
   detail: SegmentDetailSink | null,
+  recorder: DetectorRecorder | null,
   shouldCancel?: () => boolean,
 ): { outcome: BranchOutcome; segments: number; energy: BranchEnergy; absorbed: number; residual: number } {
   const emissionAngleDeg = (Math.acos(Math.min(1, Math.max(-1, ray.direction.x))) * 180) / Math.PI;
@@ -320,6 +325,8 @@ function traceEmittedRay(
     absorbedTerminal: 0,
     terminatedPower: 0,
     coupledPower: 0,
+    coupledDirectPower: 0,
+    coupledReflectorPower: 0,
     reflectorPower: 0,
   };
 
@@ -420,6 +427,7 @@ function traceEmittedRay(
           s.power, s.power, 0, s.power, 0, null, null, null, null, null, null, 'escape',
           s.branch,
         );
+        recorder?.segment(s.px, s.py, s.pz, ex, ey, ez, s.power, t, s.medium === 'lgp');
         segmentCount++;
         s.pathLength += t;
         s.px = ex;
@@ -457,6 +465,10 @@ function traceEmittedRay(
           null, null, s.medium === 'lgp' ? model.nLgp : 1,
           s.medium === 'lgp' ? 1 : model.nLgp, null, 'absorption',
           s.branch,
+        );
+        recorder?.segment(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          segStartPower, hit.t, s.medium === 'lgp',
         );
         segmentCount++;
         s.px = hit.point.x + s.dx * model.eps;
@@ -507,6 +519,10 @@ function traceEmittedRay(
           null, incidentAngleDeg, 1, 1, null,
           isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
           s.branch,
+        );
+        recorder?.segment(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          segStartPower, hit.t, s.medium === 'lgp',
         );
         segmentCount++;
         const lamber = sampleLambertian(rng(), rng());
@@ -590,6 +606,10 @@ function traceEmittedRay(
         n1, n2, inter.reflectance, interaction,
         s.branch,
       );
+      recorder?.segment(
+        s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+        segStartPower, hit.t, s.medium === 'lgp',
+      );
       segmentCount++;
 
       const bounce = s.bounce + 1;
@@ -599,6 +619,8 @@ function traceEmittedRay(
       const enterLgp = !inside && inter.refracted !== null;
       if (enterLgp && surf.id === SURFACE_ID.LGP_ENTRANCE) {
         branchEnergy.coupledPower += transmittedPower;
+        if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
+        else branchEnergy.coupledDirectPower += transmittedPower;
       }
 
       const transmitDominant = transmittedPower > reflectedPower && inter.refracted !== null;
@@ -740,7 +762,10 @@ export function traceRays(
   let absorbedTerminal = 0;
   let terminatedPower = 0;
   let coupledPower = 0;
+  let coupledDirectPower = 0;
+  let coupledReflectorPower = 0;
   let reflectorPower = 0;
+  const recorder = new DetectorRecorder(project);
   let cancelled = false;
   let processed = 0;
 
@@ -751,6 +776,7 @@ export function traceRays(
     }
     const ray = rays[i];
     const globalIndex = (options.rayIndexOffset ?? 0) + i;
+    recorder.beginRay(ray.sourceId);
     const sink: SegmentDetailSink | null = options.collectPaths ? { segments: [] } : null;
     const stride = Math.max(1, Math.floor(options.bufferStride ?? 1));
     const bufferRay = globalIndex % stride === 0;
@@ -769,9 +795,11 @@ export function traceRays(
       mixSeed(seed, globalIndex, 0),
       bufferRay ? builder : NOOP_BUILDER,
       sink,
+      recorder,
       options.shouldCancel,
     );
     const classification = classifyOutcome(outcome);
+    recorder.endRay(classification);
     if (bufferRay) builder.backfillClassification(rayStart, CLASSIFICATION_CODE[classification] ?? 8);
     segmentsTotal += segments;
     processed++;
@@ -782,6 +810,8 @@ export function traceRays(
     topLeakage += branchEnergy.topLeakage;
     bottomLeakage += branchEnergy.bottomLeakage;
     coupledPower += branchEnergy.coupledPower;
+    coupledDirectPower += branchEnergy.coupledDirectPower;
+    coupledReflectorPower += branchEnergy.coupledReflectorPower;
     reflectorPower += branchEnergy.reflectorPower;
     sideLeakage += branchEnergy.sideLeakage;
     absorbedTerminal += branchEnergy.absorbedTerminal;
@@ -828,6 +858,8 @@ export function traceRays(
   const energy: EnergyReport = {
     initial,
     coupledPower,
+    coupledDirectPower,
+    coupledReflectorPower,
     reflectorPower,
     topLeakage,
     bottomLeakage,
@@ -856,6 +888,7 @@ export function traceRays(
     summary,
     stats,
     buffer: builder.finalize(),
+    detection: recorder.result as DetectionResult,
   };
   if (cancelled) result.summary.rays = processed;
   return { result, detailRays };

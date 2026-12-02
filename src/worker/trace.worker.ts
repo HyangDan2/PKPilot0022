@@ -6,7 +6,11 @@
  * worker traces large jobs in chunks so it can report progress and honour a
  * Cancel request between chunks.
  */
+import { createDetectionResult, mergeDetection } from '../engine/detector';
+import type { DetectionResult } from '../engine/detector';
 import { createEmissionPlan, createFanRays } from '../engine/emission';
+import { SWEEP_MAX_CASES, axisValues, executeSweepCase, rankSweep } from '../engine/sweep';
+import type { SweepResult } from '../engine/sweep';
 import { traceRays } from '../engine/tracer';
 import type { TraceOptions } from '../engine/tracer';
 import { RAY_CLASSIFICATIONS } from '../engine/types';
@@ -63,6 +67,8 @@ function mergeEnergy(parts: Part[]): EnergyReport {
   const acc = {
     initial: 0,
     coupledPower: 0,
+    coupledDirectPower: 0,
+    coupledReflectorPower: 0,
     reflectorPower: 0,
     topLeakage: 0,
     bottomLeakage: 0,
@@ -75,6 +81,8 @@ function mergeEnergy(parts: Part[]): EnergyReport {
   for (const p of parts) {
     acc.initial += p.energy.initial;
     acc.coupledPower += p.energy.coupledPower;
+    acc.coupledDirectPower += p.energy.coupledDirectPower;
+    acc.coupledReflectorPower += p.energy.coupledReflectorPower;
     acc.reflectorPower += p.energy.reflectorPower;
     acc.topLeakage += p.energy.topLeakage;
     acc.bottomLeakage += p.energy.bottomLeakage;
@@ -127,7 +135,7 @@ async function runDistribution(job: Extract<WorkerRequest, { type: 'distribution
     if (cancelledJob === job.id) {
       cancelledJob = -1;
       return {
-        result: emptyResult(parts, t0),
+        result: emptyResult(parts, t0, job.project),
         paths: [],
         cancelled: true,
       };
@@ -154,13 +162,27 @@ async function runDistribution(job: Extract<WorkerRequest, { type: 'distribution
         segments: parts.reduce((a, p) => a + p.summary.segments, 0),
       },
       buffer: concatBuffer(parts),
+      detection: mergeDetectionResult(parts, job.project),
     },
     paths: [],
     cancelled: false,
   };
 }
 
-function emptyResult(parts: TraceResult[], t0: number): TraceResult {
+function mergeDetectionResult(
+  parts: TraceResult[],
+  project: import('../engine/project').ProjectFile,
+): DetectionResult {
+  const detection = createDetectionResult(project);
+  for (const p of parts) mergeDetection(detection, p.detection);
+  return detection;
+}
+
+function emptyResult(
+  parts: TraceResult[],
+  t0: number,
+  project: import('../engine/project').ProjectFile,
+): TraceResult {
   return {
     energy: mergeEnergy(parts),
     summary: mergeSummary(parts),
@@ -170,6 +192,7 @@ function emptyResult(parts: TraceResult[], t0: number): TraceResult {
       segments: 0,
     },
     buffer: concatBuffer(parts),
+    detection: mergeDetectionResult(parts, project),
   };
 }
 
@@ -190,6 +213,45 @@ function transferList(result: TraceResult): Transferable[] {
 
 function post(message: WorkerResponse, transfer?: Transferable[]): void {
   ctx.postMessage(message, transfer ?? []);
+}
+
+async function runSweepJob(
+  job: Extract<WorkerRequest, { type: 'sweep' }>,
+): Promise<{ sweep: SweepResult; cancelled: boolean }> {
+  const t0 = performance.now();
+  const valuesA = axisValues(job.config.axes[0]);
+  const valuesB = job.config.axes[1] ? axisValues(job.config.axes[1]) : [null];
+  const total = Math.min(SWEEP_MAX_CASES, valuesA.length * valuesB.length);
+  const cases: SweepResult['cases'] = [];
+  let cancelled = false;
+  outer: for (let bi = 0; bi < valuesB.length; bi++) {
+    for (let ai = 0; ai < valuesA.length; ai++) {
+      if (cases.length >= total) break outer;
+      if (cancelledJob === job.id) {
+        cancelledJob = -1;
+        cancelled = true;
+        break outer;
+      }
+      await tick();
+      const c = executeSweepCase(job.project, job.config, cases.length, valuesA[ai], valuesB[bi]);
+      cases.push(c);
+      post({ id: job.id, type: 'progress', done: cases.length, total });
+    }
+  }
+  const elapsed = performance.now() - t0;
+  const sweep: SweepResult = {
+    config: job.config,
+    cases,
+    objective: job.config.objective,
+    bestIndex: null,
+    totalRays: cases.length * job.config.rayCount,
+    elapsedMs: elapsed,
+    throughput: elapsed > 0 ? (cases.length * job.config.rayCount * 1000) / elapsed : 0,
+    cancelled,
+    caseLimitReached: valuesA.length * valuesB.length > SWEEP_MAX_CASES,
+  };
+  rankSweep(sweep);
+  return { sweep, cancelled };
 }
 
 async function handle(request: WorkerRequest): Promise<void> {
@@ -220,6 +282,11 @@ async function handle(request: WorkerRequest): Promise<void> {
       });
       const paths = Array.from(detailRays.values());
       post({ id: request.id, type: 'done', result, paths, cancelled: false }, transferList(result));
+      return;
+    }
+    if (request.type === 'sweep') {
+      const { sweep, cancelled } = await runSweepJob(request);
+      post({ id: request.id, type: 'sweep-done', sweep, cancelled });
       return;
     }
     if (request.type === 'ray-detail') {

@@ -14,6 +14,8 @@ export type SourceType = 'point' | 'rectangular';
 export type DistributionKind = 'lambertian' | 'generalized-lambertian' | 'uniform' | 'custom';
 export type DistributionAxis = 'horizontal' | 'vertical' | 'both';
 export type ShadingMode = 'reference' | 'physical';
+export type DetectorType = 'yz-plane' | 'xy-surface' | 'xz-section' | 'entrance';
+export type CrossingMode = 'forward' | 'backward' | 'net';
 
 export interface LgpConfig {
   /** Length along +X (mm) — entrance at X = 0. */
@@ -106,11 +108,59 @@ export interface SimulationConfig {
   bulkAbsorption: boolean;
 }
 
+export interface DetectorConfig {
+  id: string;
+  name: string;
+  type: DetectorType;
+  enabled: boolean;
+  /** The primary detector drives the headline KPI block. Exactly one is primary. */
+  primary: boolean;
+  /**
+   * Primary YZ detector follows `shading.length` (WO-04 §8.3).
+   * A manual position clears this flag in the UI but the schema keeps it.
+   */
+  autoPosition: boolean;
+  /**
+   * Position of the detector plane along its normal axis (mm):
+   *   yz-plane / entrance -> X, xy-surface -> Z, xz-section -> Y.
+   */
+  position: number;
+  /** In-plane size along the detector's u and v axes (mm). */
+  area: { u: number; v: number };
+  /** Accumulation grid resolution in (u, v). */
+  grid: { nu: number; nv: number };
+  /** Which crossing direction the detector reports as its flux. */
+  crossings: CrossingMode;
+  /** Ray classification filter — the classification of the finished ray. */
+  classificationFilter: string[] | 'all';
+  /** LED / source ID filter. */
+  sourceFilter: number[] | 'all';
+  /** Fixed heatmap colour range (W/mm²); null = auto per data set. */
+  colorRange: { min: number; max: number } | null;
+}
+
 export interface AnalysisConfig {
-  /** Evaluation ROI used by later analysis phases. */
+  /** Evaluation ROI along X used by uniformity and the x-scan. */
   roiStartX: number;
   roiEndX: number;
+  /** Uniformity threshold (min / max) used for the mixing distance. */
   uniformityThreshold: number;
+  /** Consecutive x-stations that must satisfy the threshold. */
+  mixingConsecutive: number;
+  /** Minimum rays per bin for a cell to enter the uniformity statistics. */
+  minCellRays: number;
+  /** Virtual x-scan resolution used for mixing distance and x-profiles. */
+  xScanStations: number;
+  xScanBins: number;
+}
+
+export interface SavedCase {
+  id: string;
+  name: string;
+  createdAt: string;
+  note: string;
+  /** SWEEP / KPI snapshot (shape owned by the analysis layer, JSON only). */
+  metrics: unknown;
 }
 
 export interface ProjectMetadata {
@@ -132,11 +182,10 @@ export interface ProjectFile {
   lightSources: LedArrayConfig[];
   reflectors: ReflectorConfig[];
   shading: ShadingConfig;
-  /** Reserved for P3 — the schema keeps the slot so files stay forward-compatible. */
-  detectors: unknown[];
+  detectors: DetectorConfig[];
   simulation: SimulationConfig;
   analysis: AnalysisConfig;
-  savedCases: unknown[];
+  savedCases: SavedCase[];
 }
 
 export interface ValidationResult {
@@ -214,7 +263,7 @@ export function createDefaultProject(): ProjectFile {
       mode: 'reference',
       absorptance: 1,
     },
-    detectors: [],
+    detectors: createDefaultDetectors(),
     simulation: {
       rayCount: 10000,
       randomSeed: 20261202,
@@ -226,10 +275,80 @@ export function createDefaultProject(): ProjectFile {
     analysis: {
       roiStartX: 2,
       roiEndX: 30,
-      uniformityThreshold: 0.9,
+      uniformityThreshold: 0.75,
+      mixingConsecutive: 3,
+      minCellRays: 3,
+      xScanStations: 32,
+      xScanBins: 40,
     },
     savedCases: [],
   };
+}
+
+/** WO-04 §8.1–8.3 — the four non-invasive detectors of the default project. */
+export function createDefaultDetectors(): DetectorConfig[] {
+  return [
+    {
+      id: 'det-primary',
+      name: 'Primary Detector (YZ)',
+      type: 'yz-plane',
+      enabled: true,
+      primary: true,
+      autoPosition: true,
+      position: 2,
+      area: { u: 30, v: 1.5 },
+      grid: { nu: 60, nv: 12 },
+      crossings: 'net',
+      classificationFilter: 'all',
+      sourceFilter: 'all',
+      colorRange: null,
+    },
+    {
+      id: 'det-top',
+      name: 'Top Surface (XY)',
+      type: 'xy-surface',
+      enabled: true,
+      primary: false,
+      autoPosition: true,
+      position: 0.75,
+      area: { u: 30, v: 30 },
+      grid: { nu: 60, nv: 60 },
+      crossings: 'forward',
+      classificationFilter: 'all',
+      sourceFilter: 'all',
+      colorRange: null,
+    },
+    {
+      id: 'det-section',
+      name: 'Centre Section (XZ)',
+      type: 'xz-section',
+      enabled: true,
+      primary: false,
+      autoPosition: true,
+      position: 0,
+      area: { u: 30, v: 1.5 },
+      grid: { nu: 60, nv: 12 },
+      crossings: 'net',
+      classificationFilter: 'all',
+      sourceFilter: 'all',
+      colorRange: null,
+    },
+    {
+      id: 'det-entrance',
+      name: 'Entrance Detector',
+      type: 'entrance',
+      enabled: true,
+      primary: false,
+      autoPosition: true,
+      position: 0,
+      area: { u: 30, v: 1.5 },
+      grid: { nu: 60, nv: 12 },
+      crossings: 'forward',
+      classificationFilter: 'all',
+      sourceFilter: 'all',
+      colorRange: null,
+    },
+  ];
 }
 
 /** Deep clone with JSON semantics — project files only contain JSON values. */
@@ -284,6 +403,64 @@ export function validateProject(input: unknown): ValidationResult {
     warnings.push('No reflector defined — reflector-assisted coupling will be zero.');
   }
   if (!p.simulation) errors.push('simulation block is required.');
+
+  if (p.detectors !== undefined && !Array.isArray(p.detectors)) {
+    errors.push('detectors must be an array.');
+  }
+  const detectors = Array.isArray(p.detectors) ? p.detectors : [];
+  let primaryCount = 0;
+  const detectorIds = new Set<string>();
+  for (const [i, d] of detectors.entries()) {
+    const tag = `detectors[${i}]`;
+    if (typeof d?.id !== 'string' || d.id.length === 0) errors.push(`${tag}.id is required.`);
+    else if (detectorIds.has(d.id)) errors.push(`${tag}.id "${d.id}" is duplicated.`);
+    else detectorIds.add(d.id);
+    if (!['yz-plane', 'xy-surface', 'xz-section', 'entrance'].includes(d?.type)) {
+      errors.push(`${tag}.type must be yz-plane, xy-surface, xz-section or entrance.`);
+    }
+    if (!isNum(d?.position)) errors.push(`${tag}.position must be a finite number.`);
+    if (!d?.area || !isNum(d.area.u) || d.area.u <= 0 || !isNum(d.area.v) || d.area.v <= 0) {
+      errors.push(`${tag}.area.u and area.v must be > 0 mm.`);
+    }
+    if (
+      !d?.grid ||
+      !Number.isInteger(d.grid.nu) ||
+      !Number.isInteger(d.grid.nv) ||
+      d.grid.nu < 2 ||
+      d.grid.nv < 2 ||
+      d.grid.nu > 256 ||
+      d.grid.nv > 256
+    ) {
+      errors.push(`${tag}.grid must be integers within 2…256.`);
+    }
+    if (!['forward', 'backward', 'net'].includes(d?.crossings)) {
+      errors.push(`${tag}.crossings must be forward, backward or net.`);
+    }
+    if (d?.primary) primaryCount++;
+  }
+  if (detectors.length > 0 && primaryCount === 0) {
+    warnings.push('No detector is marked primary — the headline KPI block will use the first enabled detector.');
+  }
+  if (primaryCount > 1) errors.push('Only one detector may be primary.');
+
+  if (p.analysis) {
+    const a = p.analysis;
+    if (!isNum(a.uniformityThreshold) || a.uniformityThreshold <= 0 || a.uniformityThreshold > 1) {
+      errors.push('analysis.uniformityThreshold must be within (0, 1].');
+    }
+    if (!isNum(a.mixingConsecutive) || a.mixingConsecutive < 1) {
+      errors.push('analysis.mixingConsecutive must be ≥ 1.');
+    }
+    if (!isNum(a.minCellRays) || a.minCellRays < 1) errors.push('analysis.minCellRays must be ≥ 1.');
+    if (!isNum(a.xScanStations) || a.xScanStations < 4 || a.xScanStations > 400) {
+      errors.push('analysis.xScanStations must be within 4…400.');
+    }
+    if (!isNum(a.xScanBins) || a.xScanBins < 4 || a.xScanBins > 256) {
+      errors.push('analysis.xScanBins must be within 4…256.');
+    }
+  } else {
+    warnings.push('analysis block is missing — default ROI and mixing settings are used.');
+  }
 
   const lgp = p.geometry?.lgp;
   if (lgp) {
@@ -378,6 +555,13 @@ export function parseProject(json: string): { project: ProjectFile; validation: 
   const project = validation.valid
     ? (parsed as ProjectFile)
     : { ...createDefaultProject(), ...(parsed as Partial<ProjectFile>) };
+  // Forward compatibility: older files may not carry the P3+ blocks.
+  const defaults = createDefaultProject();
+  if (!Array.isArray(project.detectors) || project.detectors.length === 0) {
+    project.detectors = defaults.detectors;
+  }
+  if (!project.analysis) project.analysis = defaults.analysis;
+  if (!Array.isArray(project.savedCases)) project.savedCases = [];
   if (!validation.valid) {
     // Keep the demo values as a safe base for any missing/invalid block.
     const base = createDefaultProject();
@@ -387,6 +571,9 @@ export function parseProject(json: string): { project: ProjectFile; validation: 
     project.lightSources = p.lightSources?.length ? p.lightSources : base.lightSources;
     project.reflectors = p.reflectors?.length ? p.reflectors : base.reflectors;
     project.shading = { ...base.shading, ...(p.shading ?? {}) };
+    project.detectors = Array.isArray(p.detectors) && p.detectors.length ? (p.detectors as DetectorConfig[]) : base.detectors;
+    project.analysis = { ...base.analysis, ...(p.analysis ?? {}) };
+    project.savedCases = Array.isArray(p.savedCases) ? p.savedCases : [];
     project.simulation = { ...base.simulation, ...(p.simulation ?? {}) };
   }
   return { project, validation };

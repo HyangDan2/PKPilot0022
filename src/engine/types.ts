@@ -157,6 +157,10 @@ export interface EnergyReport {
   initial: number;
   /** Power that actually crossed the entrance face into the LGP (W). */
   coupledPower: number;
+  /** Part of coupledPower that entered without any reflector bounce (W). */
+  coupledDirectPower: number;
+  /** Part of coupledPower that entered after ≥1 reflector bounce (W). */
+  coupledReflectorPower: number;
   /** Power reflected by the reflector at least once (W, not an energy bucket). */
   reflectorPower: number;
   topLeakage: number;
@@ -192,6 +196,8 @@ export interface TraceResult {
   stats: TraceStats;
   /** Compact render buffers (structure-of-arrays) for the 3D viewport. */
   buffer: TraceBuffer;
+  /** Non-invasive detector accumulators and the virtual X-scan. */
+  detection: import('./detector').DetectionResult;
 }
 
 /** Structure-of-arrays render buffer; one entry per segment. */

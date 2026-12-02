@@ -1,5 +1,6 @@
 import type { EmittedRay, FanOptions } from '../engine/emission';
 import type { ProjectFile } from '../engine/project';
+import type { SweepConfig, SweepResult } from '../engine/sweep';
 import type { RayPath, TraceResult } from '../engine/types';
 
 export interface DistributionJobRequest {
@@ -35,6 +36,13 @@ export interface RayDetailRequest {
   rayIndex: number;
 }
 
+export interface SweepJobRequest {
+  id: number;
+  type: 'sweep';
+  project: ProjectFile;
+  config: SweepConfig;
+}
+
 export interface CancelRequest {
   id: number;
   type: 'cancel';
@@ -45,6 +53,7 @@ export type WorkerRequest =
   | SingleJobRequest
   | FanJobRequest
   | RayDetailRequest
+  | SweepJobRequest
   | CancelRequest;
 
 export interface WorkerProgress {
@@ -62,10 +71,17 @@ export interface WorkerDone {
   cancelled: boolean;
 }
 
+export interface SweepDone {
+  id: number;
+  type: 'sweep-done';
+  sweep: SweepResult;
+  cancelled: boolean;
+}
+
 export interface WorkerError {
   id: number;
   type: 'error';
   message: string;
 }
 
-export type WorkerResponse = WorkerProgress | WorkerDone | WorkerError;
+export type WorkerResponse = WorkerProgress | WorkerDone | SweepDone | WorkerError;
