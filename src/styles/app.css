@@ -3565,3 +3565,14 @@ input[type='range']::-moz-range-thumb {
 .vp-pop {
   pointer-events: auto;
 }
+
+/* Mobile: the wrapped toolbar defines its own height; never overlap the main area. */
+@media (max-width: 900px) {
+  .app {
+    grid-template-rows: auto minmax(0, 1fr) auto 28px;
+  }
+
+  .topbar {
+    position: relative;
+  }
+}

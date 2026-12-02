@@ -428,7 +428,15 @@ export class Workbench {
       ? new Vector3(boundsCenter.x, boundsCenter.y, boundsCenter.z)
       : new Vector3(15, 0, 0);
     const radius = this.opticalScene?.bounds.radius ?? 20;
-    const distance = radius * 2.7;
+    // Fit both axes: a narrow (mobile) viewport needs a larger distance than the
+    // vertical field of view alone would give, otherwise the model is cropped.
+    const aspect = Math.max(
+      0.2,
+      this.container.clientWidth / Math.max(1, this.container.clientHeight),
+    );
+    const vFov = (this.perspective.fov * Math.PI) / 180;
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const distance = Math.max(radius * 2.7, (radius * 1.15) / Math.sin(Math.min(vFov, hFov) / 2));
     const cameraChanged = this.appliedProjection !== projection || !this.controls;
     const presetChanged = this.appliedPreset !== preset;
 

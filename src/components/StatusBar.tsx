@@ -7,6 +7,8 @@ interface StatusBarProps {
   resultStatus: ResultStatus;
   running: boolean;
   message: string | null;
+  /** Set while the Sweep workspace is open: the trace KPI block is hidden. */
+  sweep?: { cases: number; excluded: number; elapsedMs: number; status: ResultStatus } | null;
 }
 
 const pct = (v: number | null | undefined): string =>
@@ -20,7 +22,7 @@ const uniformity = (v: number | null | undefined): string =>
  * panel: Status · Coupling · Uniformity · Mixing Distance, with the result
  * status (current / stale / cancelled) and the engine version.
  */
-export function StatusBar({ status, kpi, resultStatus, running, message }: StatusBarProps) {
+export function StatusBar({ status, kpi, resultStatus, running, message, sweep }: StatusBarProps) {
   const stale = resultStatus === 'stale';
   const mixing = kpi
     ? kpi.mixing.status === 'achieved'
@@ -35,6 +37,23 @@ export function StatusBar({ status, kpi, resultStatus, running, message }: Statu
         {message ?? status}
       </span>
       <span className="sb-metrics">
+        {sweep ? (
+          <>
+            <span className="sb-item">
+              <em>Sweep cases</em>
+              <strong>{sweep.cases}</strong>
+            </span>
+            <span className="sb-item">
+              <em>Excluded</em>
+              <strong className={sweep.excluded > 0 ? 'is-stale' : ''}>{sweep.excluded}</strong>
+            </span>
+            <span className="sb-item">
+              <em>Elapsed</em>
+              <strong>{Math.round(sweep.elapsedMs).toLocaleString()} ms</strong>
+            </span>
+          </>
+        ) : (
+          <>
         <span className="sb-item">
           <em>Coupling</em>
           <strong>{kpi ? pct(kpi.couplingEfficiency) : '—'}</strong>
@@ -59,9 +78,11 @@ export function StatusBar({ status, kpi, resultStatus, running, message }: Statu
           <em>Guided Power</em>
           <strong>{kpi ? `${kpi.guidedPower.toFixed(3)} W` : '—'}</strong>
         </span>
+          </>
+        )}
       </span>
-      <span className={`sb-state ${resultStatus}`}>
-        {running ? 'RUNNING' : resultStatus.toUpperCase()}
+      <span className={`sb-state ${sweep ? sweep.status : resultStatus}`}>
+        {running ? 'RUNNING' : (sweep ? sweep.status : resultStatus).toUpperCase()}
       </span>
       <span className="sb-engine">GEISLI Engine v1.0</span>
     </footer>

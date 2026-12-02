@@ -176,6 +176,14 @@ async def main():
             await page.locator(sel).press("Enter")
         await page.click('[data-testid="sweep-run"]')
         await page.wait_for_selector('[data-testid="sweep-heatmap"]', timeout=180000)
+        await page.evaluate(
+            """() => {
+              for (const sel of ['.sweep-ws', '.sweep-results']) {
+                const el = document.querySelector(sel);
+                if (el) el.scrollTop = el.scrollHeight;
+              }
+            }"""
+        )
         await page.wait_for_timeout(600)
         report.check(
             "2D sweep shows the parameter heatmap and the case table",

@@ -751,6 +751,18 @@ export default function App() {
         resultStatus={traceStatus}
         running={worker.running}
         message={message}
+        sweep={
+          workspace === 'sweep'
+            ? sweepResult
+              ? {
+                  cases: sweepResult.cases.length,
+                  excluded: sweepResult.excluded.length,
+                  elapsedMs: sweepResult.elapsedMs,
+                  status: sweepStatus,
+                }
+              : null
+            : null
+        }
       />
 
       <div className="mobile-bar" role="toolbar" aria-label="Workspace panels">
