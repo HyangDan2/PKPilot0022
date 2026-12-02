@@ -23,6 +23,7 @@ import {
   NormalBlending,
   OrthographicCamera,
   PerspectiveCamera,
+  Plane,
   PlaneGeometry,
   Points,
   PointsMaterial,
@@ -34,6 +35,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { resolveDetectors } from '../engine/detector';
 import { buildScene } from '../engine/geometry';
 import type { Scene } from '../engine/geometry';
 import type { ProjectFile } from '../engine/project';
@@ -58,6 +60,13 @@ export interface ViewSettings {
   showReflector: boolean;
   showRays: boolean;
   showShading: boolean;
+  /** LGP body visibility (edges stay visible for orientation). */
+  showLgp: boolean;
+  /** Non-invasive detector planes in the viewport. */
+  showDetectors: boolean;
+  /** X section / clipping plane. */
+  sectionEnabled: boolean;
+  sectionX: number;
   colorMode: RayColorMode;
   rayOpacity: number;
   displayRays: number;
@@ -145,6 +154,7 @@ export class Workbench {
   private camera: Camera;
   private controls: OrbitControls | null = null;
   private geometryGroup = new Group();
+  private detectorGroup = new Group();
   private rayGroup = new Group();
   private selectionGroup = new Group();
   private labelGroup = new Group();
@@ -164,6 +174,10 @@ export class Workbench {
     showReflector: true,
     showRays: true,
     showShading: true,
+    showLgp: true,
+    showDetectors: true,
+    sectionEnabled: false,
+    sectionX: 15,
     colorMode: 'emission-angle',
     rayOpacity: 0.55,
     displayRays: 60,
@@ -219,12 +233,14 @@ export class Workbench {
 
     this.scene.add(
       this.geometryGroup,
+      this.detectorGroup,
       this.rayGroup,
       this.selectionGroup,
       this.labelGroup,
       this.gridGroup,
       this.axisGroup,
     );
+    this.applyClipping();
 
     const ambient = new AmbientLight(0xffffff, 1.25);
     const key = new DirectionalLight(0xffffff, 1.5);
@@ -248,6 +264,7 @@ export class Workbench {
     this.resizeObserver.disconnect();
     this.controls?.dispose();
     this.clearGroup(this.geometryGroup);
+    this.clearGroup(this.detectorGroup);
     this.clearGroup(this.rayGroup);
     this.clearGroup(this.selectionGroup);
     this.clearGroup(this.labelGroup);
@@ -282,9 +299,14 @@ export class Workbench {
       previous.lgpOpacity !== settings.lgpOpacity ||
       previous.showReflector !== settings.showReflector ||
       previous.showShading !== settings.showShading ||
+      previous.showLgp !== settings.showLgp ||
+      previous.showDetectors !== settings.showDetectors ||
       previous.showLabels !== settings.showLabels
     ) {
       this.buildGeometry();
+    }
+    if (previous.sectionEnabled !== settings.sectionEnabled || previous.sectionX !== settings.sectionX) {
+      this.applyClipping();
     }
     if (previous.showGrid !== settings.showGrid) this.applyVisibility();
     if (previous.showAxes !== settings.showAxes) this.applyVisibility();
@@ -467,6 +489,7 @@ export class Workbench {
     if (!this.project) return;
     const palette = THEME[this.theme];
     this.clearGroup(this.geometryGroup);
+    this.clearGroup(this.detectorGroup);
     this.clearGroup(this.labelGroup);
     this.clearGroup(this.gridGroup);
     this.clearGroup(this.axisGroup);
@@ -492,6 +515,7 @@ export class Workbench {
     const lgp = new Mesh(lgpGeo, lgpMat);
     lgp.position.copy(center);
     lgp.renderOrder = 1;
+    lgp.visible = this.settings.showLgp;
     this.geometryGroup.add(lgp);
 
     const edgeMat = new LineBasicMaterial({
@@ -503,6 +527,7 @@ export class Workbench {
     lgpEdges.position.copy(center);
     lgpEdges.renderOrder = 2;
     this.geometryGroup.add(lgpEdges);
+    this.buildDetectors(palette);
 
     // Reflector
     if (scene.reflector && this.settings.showReflector) {
@@ -578,6 +603,58 @@ export class Workbench {
     this.buildLabels(scene, palette);
     this.applyVisibility();
     this.applyCamera();
+  }
+
+  private buildDetectors(palette: Palette): void {
+    if (!this.project || !this.settings.showDetectors) return;
+    const detectors = resolveDetectors(this.project).filter((d) => d.enabled);
+    for (const d of detectors) {
+      const width = d.uMax - d.uMin;
+      const height = d.vMax - d.vMin;
+      const geo = new PlaneGeometry(width, height);
+      const color = d.primary ? palette.ledCore : 0x38bdf8;
+      const mat = new MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: d.primary ? 0.16 : 0.08,
+        side: DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new Mesh(geo, mat);
+      const p = [0, 0, 0];
+      p[d.uAxis] = (d.uMin + d.uMax) / 2;
+      p[d.vAxis] = (d.vMin + d.vMax) / 2;
+      p[d.axis] = d.position;
+      mesh.position.set(p[0], p[1], p[2]);
+      if (d.axis === 0) mesh.rotation.y = Math.PI / 2;
+      else if (d.axis === 1) mesh.rotation.x = Math.PI / 2;
+      mesh.renderOrder = 4;
+      this.detectorGroup.add(mesh);
+
+      const border = new LineSegments(
+        new EdgesGeometry(geo),
+        new LineBasicMaterial({
+          color,
+          transparent: true,
+          opacity: d.primary ? 0.9 : 0.55,
+          depthTest: false,
+        }),
+      );
+      border.position.copy(mesh.position);
+      border.rotation.copy(mesh.rotation);
+      border.renderOrder = 5;
+      this.detectorGroup.add(border);
+    }
+  }
+
+  private applyClipping(): void {
+    if (this.settings.sectionEnabled) {
+      this.renderer.clippingPlanes = [
+        new Plane(new Vector3(-1, 0, 0), this.settings.sectionX),
+      ];
+    } else {
+      this.renderer.clippingPlanes = [];
+    }
   }
 
   private buildGrid(scene: Scene, palette: Palette): void {

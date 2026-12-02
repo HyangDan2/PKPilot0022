@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, type ReactNode } from 'react';
 import {
   demoCustomDistribution,
   parseDistributionCsv,
@@ -10,7 +10,15 @@ import { activeLed } from '../engine/project';
 import type { FanRayConfig, RayMode, SingleRayConfig } from '../state/types';
 import { Field, NumberInput, RangeField, Segmented, SelectField } from './controls';
 
+export type BottomTab = 'rays' | 'analysis' | 'sweep';
+
 interface BottomPanelProps {
+  tab: BottomTab;
+  setTab: (tab: BottomTab) => void;
+  analysisNode?: ReactNode;
+  sweepNode?: ReactNode;
+  onCollapse: () => void;
+  collapsed: boolean;
   mode: RayMode;
   setMode: (mode: RayMode) => void;
   project: ProjectFile;
@@ -154,6 +162,12 @@ function profileValue(
 }
 
 export function BottomPanel({
+  tab,
+  setTab,
+  analysisNode,
+  sweepNode,
+  onCollapse,
+  collapsed,
   mode,
   setMode,
   project,
@@ -183,19 +197,31 @@ export function BottomPanel({
   }));
 
   return (
-    <section className="bottom-panel">
+    <section className={`bottom-panel tab-${tab} ${collapsed ? 'collapsed' : ''}`}>
       <div className="bottom-head">
         <div className="bottom-tabs">
           <Segmented
-            value={mode}
-            ariaLabel="광선 모드"
+            value={tab}
+            ariaLabel="워크벤치 탭"
             options={[
-              { value: 'single' as const, label: 'Single Ray', testId: 'tab-single' },
-              { value: 'fan' as const, label: 'Fan Ray', testId: 'tab-fan' },
-              { value: 'distribution' as const, label: 'LED Distribution', testId: 'tab-distribution' },
+              { value: 'rays' as const, label: 'Rays', testId: 'tab-rays' },
+              { value: 'analysis' as const, label: 'Analysis', testId: 'tab-analysis' },
+              { value: 'sweep' as const, label: 'Sweep', testId: 'tab-sweep' },
             ]}
-            onChange={setMode}
+            onChange={setTab}
           />
+          {tab === 'rays' && (
+            <Segmented
+              value={mode}
+              ariaLabel="광선 모드"
+              options={[
+                { value: 'single' as const, label: 'Single Ray', testId: 'tab-single' },
+                { value: 'fan' as const, label: 'Fan Ray', testId: 'tab-fan' },
+                { value: 'distribution' as const, label: 'LED Distribution', testId: 'tab-distribution' },
+              ]}
+              onChange={setMode}
+            />
+          )}
         </div>
         <div className="bottom-status">
           {running && progress && (
@@ -210,20 +236,32 @@ export function BottomPanel({
           {selectionSummary && <span className="bottom-sel">{selectionSummary}</span>}
         </div>
         <div className="bottom-actions">
-          {running ? (
-            <button type="button" className="btn danger" onClick={onCancel} data-testid="cancel-run">
-              취소
-            </button>
-          ) : (
-            <button type="button" className="btn primary" onClick={onRun} data-testid="run-button">
-              {mode === 'distribution' ? '시뮬레이션 실행' : '광선 추적'}
-            </button>
-          )}
+          {tab === 'rays' &&
+            (running ? (
+              <button type="button" className="btn danger" onClick={onCancel} data-testid="cancel-run">
+                취소
+              </button>
+            ) : (
+              <button type="button" className="btn primary" onClick={onRun} data-testid="run-button">
+                {mode === 'distribution' ? '시뮬레이션 실행' : '광선 추적'}
+              </button>
+            ))}
+          <button
+            type="button"
+            className="collapse-btn bottom-collapse"
+            onClick={onCollapse}
+            title={collapsed ? '하단 패널 펼치기' : '하단 패널 접기'}
+            data-testid="bottom-collapse"
+          >
+            {collapsed ? '⌃' : '⌄'}
+          </button>
         </div>
       </div>
 
       <div className="bottom-body">
-        {mode === 'single' && (
+        {tab === 'analysis' && analysisNode}
+        {tab === 'sweep' && sweepNode}
+        {tab === 'rays' && mode === 'single' && (
           <div className="mode-body single-body">
             <div className="mode-col">
               <SelectField
@@ -290,7 +328,7 @@ export function BottomPanel({
           </div>
         )}
 
-        {mode === 'fan' && (
+        {tab === 'rays' && mode === 'fan' && (
           <div className="mode-body fan-body">
             <div className="mode-col">
               <SelectField
@@ -380,7 +418,7 @@ export function BottomPanel({
           </div>
         )}
 
-        {mode === 'distribution' && (
+        {tab === 'rays' && mode === 'distribution' && (
           <div className="mode-body dist-body">
             <div className="mode-col">
               <div className="field-grid">

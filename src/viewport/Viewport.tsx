@@ -150,6 +150,48 @@ export function Viewport({
             >
               Refl
             </button>
+            <button
+              type="button"
+              className={`vp-btn ${view.showLgp ? 'active' : ''}`}
+              onClick={() => setView({ showLgp: !view.showLgp })}
+              title="LGP transparency / visibility"
+            >
+              LGP
+            </button>
+            <button
+              type="button"
+              className={`vp-btn ${view.showDetectors ? 'active' : ''}`}
+              onClick={() => setView({ showDetectors: !view.showDetectors })}
+              title="Detector visibility"
+              data-testid="toggle-detectors"
+            >
+              Det
+            </button>
+          </div>
+          <div className="vp-seg">
+            <button
+              type="button"
+              className={`vp-btn ${view.sectionEnabled ? 'active' : ''}`}
+              onClick={() => setView({ sectionEnabled: !view.sectionEnabled })}
+              title="Section / clipping view (X plane)"
+              data-testid="section-toggle"
+            >
+              Section
+            </button>
+            {view.sectionEnabled && (
+              <label className="vp-section" title="Clipping plane X">
+                <input
+                  type="range"
+                  min={0}
+                  max={project.geometry.lgp.length}
+                  step={0.25}
+                  value={Math.min(project.geometry.lgp.length, view.sectionX)}
+                  onChange={(e) => setView({ sectionX: Number(e.target.value) })}
+                  data-testid="section-slider"
+                />
+                <em>{view.sectionX.toFixed(1)}</em>
+              </label>
+            )}
           </div>
           <button
             type="button"

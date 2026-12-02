@@ -1,6 +1,8 @@
 import { MATERIAL_PRESETS } from '../engine/constants';
-import type { ProjectFile } from '../engine/project';
+import type { DetectorConfig, ProjectFile } from '../engine/project';
 import { activeLed, activeReflector } from '../engine/project';
+import { RAY_CLASSIFICATION_LABEL, RAY_CLASSIFICATIONS } from '../engine/types';
+import type { RayClassification } from '../engine/types';
 import { Field, NumberInput, RangeField, Section, Segmented, SelectField, Toggle } from './controls';
 
 interface LeftPanelProps {
@@ -8,6 +10,8 @@ interface LeftPanelProps {
   update: (fn: (draft: ProjectFile) => void) => void;
   disabled: boolean;
   onCollapse: () => void;
+  selectedDetectorId: string;
+  onSelectDetector: (id: string) => void;
 }
 
 const KIND_OPTIONS = [
@@ -17,18 +21,81 @@ const KIND_OPTIONS = [
   { value: 'custom' as const, label: 'Custom (CSV)' },
 ];
 
+// Measured on the reference Chromium build (docs/PERFORMANCE.md).
 const RAY_PRESETS = [
-  { label: 'Interactive', value: 1000 },
-  { label: 'Preview', value: 10000 },
-  { label: 'Standard', value: 100000 },
-  { label: 'Precision', value: 1000000 },
+  { label: 'Interactive', value: 1000, note: '100–1,000 rays · <0.2 s' },
+  { label: 'Preview', value: 10000, note: '10,000 rays · 1.3 s' },
+  { label: 'Standard', value: 100000, note: '100,000 rays · 8.0 s' },
+  { label: 'Precision', value: 1000000, note: '1,000,000 rays · 65 s' },
 ];
 
-export function LeftPanel({ project, update, disabled, onCollapse }: LeftPanelProps) {
+export function LeftPanel({
+  project,
+  update,
+  disabled,
+  onCollapse,
+  selectedDetectorId,
+  onSelectDetector,
+}: LeftPanelProps) {
   const led = activeLed(project);
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
   const mat = project.materials.lgp;
+  const detector =
+    project.detectors.find((d) => d.id === selectedDetectorId) ?? project.detectors[0] ?? null;
+  const editDetector = (fn: (d: DetectorConfig) => void) => {
+    if (!detector) return;
+    update((p) => {
+      const target = p.detectors.find((d) => d.id === detector.id);
+      if (target) fn(target);
+    });
+  };
+  const axisLabel = (d: DetectorConfig): { u: string; v: string; position: string } => {
+    switch (d.type) {
+      case 'yz-plane':
+      case 'entrance':
+        return { u: 'Y', v: 'Z', position: 'X' };
+      case 'xy-surface':
+        return { u: 'X', v: 'Y', position: 'Z' };
+      case 'xz-section':
+      default:
+        return { u: 'X', v: 'Z', position: 'Y' };
+    }
+  };
+  const axis = detector ? axisLabel(detector) : { u: 'u', v: 'v', position: 'X' };
+  const classFilter: Set<string> | 'all' = detector
+    ? detector.classificationFilter === 'all'
+      ? 'all'
+      : new Set(detector.classificationFilter)
+    : new Set<string>();
+  const toggleClassification = (key: RayClassification) => {
+    editDetector((d) => {
+      const set =
+        d.classificationFilter === 'all'
+          ? new Set<string>(RAY_CLASSIFICATIONS)
+          : new Set<string>(d.classificationFilter);
+      if (set.has(key)) set.delete(key);
+      else set.add(key);
+      d.classificationFilter =
+        set.size === RAY_CLASSIFICATIONS.length ? 'all' : [...set];
+    });
+  };
+  const sourceFilter: Set<number> = detector
+    ? detector.sourceFilter === 'all'
+      ? new Set()
+      : new Set(detector.sourceFilter)
+    : new Set();
+  const toggleSource = (index: number) => {
+    editDetector((d) => {
+      const set =
+        d.sourceFilter === 'all'
+          ? new Set(Array.from({ length: led.count }, (_, i) => i))
+          : new Set<number>(d.sourceFilter);
+      if (set.has(index)) set.delete(index);
+      else set.add(index);
+      d.sourceFilter = set.size === led.count ? 'all' : [...set].sort((a, b) => a - b);
+    });
+  };
 
   return (
     <div className={`panel panel-left ${disabled ? 'is-disabled' : ''}`}>
@@ -363,6 +430,260 @@ export function LeftPanel({ project, update, disabled, onCollapse }: LeftPanelPr
           </div>
         </Section>
 
+        <Section title="Detector" subtitle="WO-04 · 비침투 관측면">
+          {project.detectors.length === 0 ? (
+            <div className="empty-note">프로젝트에 Detector가 없습니다.</div>
+          ) : (
+            <>
+              <SelectField
+                label="Active detector"
+                value={detector?.id ?? ''}
+                options={project.detectors.map((d) => ({ value: d.id, label: d.name }))}
+                onChange={onSelectDetector}
+                testId="detector-select"
+              />
+              {detector && (
+                <>
+                  <div className="toggle-grid">
+                    <Toggle
+                      label="Enabled"
+                      checked={detector.enabled}
+                      onChange={(v) => editDetector((d) => void (d.enabled = v))}
+                    />
+                    <Toggle
+                      label="Primary"
+                      checked={detector.primary}
+                      onChange={(v) =>
+                        update((p) => {
+                          for (const d of p.detectors) d.primary = d.id === detector.id ? v : false;
+                        })
+                      }
+                      hint="KPI 요약은 Primary Detector를 기준으로 계산됩니다."
+                    />
+                    <Toggle
+                      label="Auto position"
+                      checked={detector.autoPosition}
+                      onChange={(v) => editDetector((d) => void (d.autoPosition = v))}
+                      hint={
+                        detector.type === 'yz-plane'
+                          ? 'X = Shading Length로 자동 연동됩니다 (WO-04 §8.3).'
+                          : detector.type === 'xy-surface'
+                            ? '상부면 Z = T/2에 자동 배치되고 면적이 LGP를 따릅니다.'
+                            : detector.type === 'entrance'
+                              ? 'X = 0 입광면에 고정됩니다.'
+                              : 'LGP 중심 Y = 0 단면에 자동 배치됩니다.'
+                      }
+                    />
+                  </div>
+                  <div className="field-grid">
+                    <Field
+                      label="Position"
+                      unit={`${axis.position} mm`}
+                      hint={`${axis.position}축 위치입니다. 값을 수정하면 Auto position이 해제됩니다.`}
+                    >
+                      <NumberInput
+                        value={detector.position}
+                        min={-1000}
+                        max={1000}
+                        digits={3}
+                        onChange={(v) =>
+                          editDetector((d) => {
+                            d.position = v;
+                            d.autoPosition = false;
+                          })
+                        }
+                        testId="detector-position"
+                      />
+                    </Field>
+                    <Field label="Grid" hint="u × v 누적 분해능입니다 (2…256).">
+                      <div className="inline-pair">
+                        <NumberInput
+                          value={detector.grid.nu}
+                          min={2}
+                          max={256}
+                          digits={0}
+                          onChange={(v) => editDetector((d) => void (d.grid.nu = Math.round(v)))}
+                          ariaLabel="grid nu"
+                        />
+                        <NumberInput
+                          value={detector.grid.nv}
+                          min={2}
+                          max={256}
+                          digits={0}
+                          onChange={(v) => editDetector((d) => void (d.grid.nv = Math.round(v)))}
+                          ariaLabel="grid nv"
+                        />
+                      </div>
+                    </Field>
+                  </div>
+                  <div className="field-grid">
+                    <Field label={`Area ${axis.u}`} unit="mm" hint={`Detector의 ${axis.u} 방향 크기입니다.`}>
+                      <NumberInput
+                        value={detector.area.u}
+                        min={0.01}
+                        max={2000}
+                        digits={2}
+                        onChange={(v) => editDetector((d) => void (d.area.u = v))}
+                      />
+                    </Field>
+                    <Field label={`Area ${axis.v}`} unit="mm" hint={`Detector의 ${axis.v} 방향 크기입니다.`}>
+                      <NumberInput
+                        value={detector.area.v}
+                        min={0.01}
+                        max={2000}
+                        digits={2}
+                        onChange={(v) => editDetector((d) => void (d.area.v = v))}
+                      />
+                    </Field>
+                  </div>
+                  <SelectField
+                    label="Crossing direction"
+                    value={detector.crossings}
+                    options={[
+                      { value: 'net', label: 'Net flux (forward − backward)' },
+                      { value: 'forward', label: 'Forward crossing only' },
+                      { value: 'backward', label: 'Backward crossing only' },
+                    ]}
+                    onChange={(v) => editDetector((d) => void (d.crossings = v))}
+                    hint="Detector를 통과하는 광선의 순방향/역방향/순유량 집계 정책입니다."
+                  />
+                  <div className="filter-block">
+                    <div className="filter-head">
+                      <span className="field-label">Ray classification filter</span>
+                      <button
+                        type="button"
+                        className="ghost-btn tiny"
+                        onClick={() => editDetector((d) => void (d.classificationFilter = 'all'))}
+                      >
+                        All
+                      </button>
+                    </div>
+                    <div className="chip-row">
+                      {RAY_CLASSIFICATIONS.map((key) => (
+                        <button
+                          key={key}
+                          type="button"
+                          className={`chip ${classFilter === 'all' || classFilter.has(key) ? 'on' : ''}`}
+                          onClick={() => toggleClassification(key)}
+                          title="최종 광선 분류 기준 필터입니다."
+                        >
+                          {RAY_CLASSIFICATION_LABEL[key]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="filter-block">
+                    <div className="filter-head">
+                      <span className="field-label">Source ID filter</span>
+                      <button
+                        type="button"
+                        className="ghost-btn tiny"
+                        onClick={() => editDetector((d) => void (d.sourceFilter = 'all'))}
+                      >
+                        All LEDs
+                      </button>
+                    </div>
+                    <div className="chip-row">
+                      {Array.from({ length: led.count }, (_, i) => (
+                        <button
+                          key={i}
+                          type="button"
+                          className={`chip ${sourceFilter.size === 0 || sourceFilter.has(i) ? 'on' : ''}`}
+                          onClick={() => toggleSource(i)}
+                        >
+                          LED {i + 1}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="mini-note">
+                    Non-invasive: Detector는 광선 경로나 에너지 수지에 영향을 주지 않으며, 관측 유량은 최종
+                    에너지 수지에 합산되지 않습니다.
+                  </div>
+                </>
+              )}
+            </>
+          )}
+        </Section>
+
+        <Section title="Analysis" subtitle="Uniformity · Mixing">
+          <div className="field-grid">
+            <Field label="ROI start" unit="mm" hint="Uniformity 평가 영역의 시작 X입니다.">
+              <NumberInput
+                value={project.analysis.roiStartX}
+                min={0}
+                max={lgp.length}
+                digits={2}
+                onChange={(v) => update((p) => void (p.analysis.roiStartX = v))}
+              />
+            </Field>
+            <Field label="ROI end" unit="mm" hint="Uniformity 평가 영역의 끝 X입니다.">
+              <NumberInput
+                value={project.analysis.roiEndX}
+                min={0}
+                max={lgp.length}
+                digits={2}
+                onChange={(v) => update((p) => void (p.analysis.roiEndX = v))}
+              />
+            </Field>
+          </div>
+          <RangeField
+            label="Uniformity threshold"
+            min={0}
+            max={1}
+            step={0.01}
+            digits={2}
+            value={project.analysis.uniformityThreshold}
+            onChange={(v) => update((p) => void (p.analysis.uniformityThreshold = v))}
+            hint="Mixing Distance 판정에 사용하는 min/max 균일도 임계값입니다."
+            testId="uniformity-threshold"
+          />
+          <div className="field-grid">
+            <Field label="Consecutive" unit="stations" hint="임계값을 연속으로 만족해야 하는 X-station 수입니다.">
+              <NumberInput
+                value={project.analysis.mixingConsecutive}
+                min={1}
+                max={20}
+                digits={0}
+                onChange={(v) => update((p) => void (p.analysis.mixingConsecutive = Math.round(v)))}
+              />
+            </Field>
+            <Field label="Min cells rays" hint="Uniformity 계산에 포함할 최소 Cell 당 광선 수입니다.">
+              <NumberInput
+                value={project.analysis.minCellRays}
+                min={1}
+                max={1000}
+                digits={0}
+                onChange={(v) => update((p) => void (p.analysis.minCellRays = Math.round(v)))}
+              />
+            </Field>
+          </div>
+          <div className="field-grid">
+            <Field label="X-scan stations" hint="Mixing Distance와 X-profile용 가상 단면 수입니다.">
+              <NumberInput
+                value={project.analysis.xScanStations}
+                min={4}
+                max={200}
+                digits={0}
+                onChange={(v) => update((p) => void (p.analysis.xScanStations = Math.round(v)))}
+              />
+            </Field>
+            <Field label="X-scan bins" hint="X 단면의 Y 분해능입니다.">
+              <NumberInput
+                value={project.analysis.xScanBins}
+                min={4}
+                max={128}
+                digits={0}
+                onChange={(v) => update((p) => void (p.analysis.xScanBins = Math.round(v)))}
+              />
+            </Field>
+          </div>
+          <div className="mini-note">
+            Uniformity = min/max (ROI · Grid · Ray Count와 함께 기록). Mixing Distance는 지정 Threshold를
+            연속 구간으로 만족하는 최초 X이며, 광선 수 부족에 따른 통계적 Noise를 함께 표시합니다.
+          </div>
+        </Section>
+
         <Section title="시뮬레이션" subtitle="Solver">
           <div className="preset-row">
             {RAY_PRESETS.map((p) => (
@@ -371,11 +692,14 @@ export function LeftPanel({ project, update, disabled, onCollapse }: LeftPanelPr
                 type="button"
                 className={`preset ${project.simulation.rayCount === p.value ? 'active' : ''}`}
                 onClick={() => update((d) => void (d.simulation.rayCount = p.value))}
-                title={`${p.value.toLocaleString()} rays`}
+                title={`${p.value.toLocaleString()} rays — ${p.note}`}
               >
                 {p.label}
               </button>
             ))}
+          </div>
+          <div className="mini-note">
+            실측 지원 범위: Interactive 1k → Precision 1M (약 8k–15k rays/s, 진행률·취소 가능).
           </div>
           <Field label="Ray count" hint="연산 광선 수입니다. 렌더링 광선은 별도로 제한됩니다.">
             <NumberInput

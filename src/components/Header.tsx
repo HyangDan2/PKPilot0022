@@ -88,6 +88,11 @@ interface HeaderProps {
   onExportProject: () => void;
   onExportPng: () => void;
   onExportCsv: () => void;
+  onExportDistribution: () => void;
+  onExportDetector: () => void;
+  onSaveLocal: () => void;
+  onRestoreLocal: () => void;
+  onRestoreAutosave: () => void;
   projectName: string;
 }
 
@@ -105,6 +110,11 @@ export function Header({
   onExportProject,
   onExportPng,
   onExportCsv,
+  onExportDistribution,
+  onExportDetector,
+  onSaveLocal,
+  onRestoreLocal,
+  onRestoreAutosave,
   projectName,
 }: HeaderProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -130,6 +140,10 @@ export function Header({
             { label: '기본 데모 프로젝트로 초기화', onSelect: onResetProject },
             { label: '프로젝트 JSON 불러오기…', onSelect: () => fileRef.current?.click() },
             { label: '프로젝트 JSON 저장', onSelect: onExportProject },
+            { label: '', onSelect: () => undefined, separator: true },
+            { label: '로컬에 저장 (브라우저)', onSelect: onSaveLocal },
+            { label: '최근 로컬 저장본 복원', onSelect: onRestoreLocal },
+            { label: '자동 저장본 복원', onSelect: onRestoreAutosave },
           ]}
         />
         <Menu
@@ -170,6 +184,8 @@ export function Header({
           items={[
             { label: '3D Viewport PNG', onSelect: onExportPng },
             { label: 'KPI · 광선 분류 CSV', onSelect: onExportCsv },
+            { label: 'Detector Map CSV', onSelect: onExportDetector },
+            { label: 'LED Distribution CSV', onSelect: onExportDistribution },
           ]}
         />
       </nav>

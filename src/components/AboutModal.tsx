@@ -10,6 +10,7 @@ const PHYSICS = [
   'Snell의 법칙 · 비편광 Fresnel 반사/투과 · 임계각 (PMMA n=1.49 → 42.16°)',
   'Total Internal Reflection · Specular / Lambertian reflection',
   'Beer–Lambert 체적 흡수 · 에너지 보존 회계 (종료·잔여 광속 포함)',
+  'Non-invasive Virtual Detector 4종 · Optical Analysis Workbench · 1D/2D Parameter Sweep',
 ];
 
 export function AboutModal({ open, onClose }: AboutModalProps) {
@@ -43,7 +44,7 @@ export function AboutModal({ open, onClose }: AboutModalProps) {
 
         <div className="about-badges">
           <span className="badge-engine">GEISLI Engine v1.0</span>
-          <span className="badge-plain">R1.0.0 · P0–P2</span>
+          <span className="badge-plain">R1.0.0-rc.1 · P0–P6</span>
           <span className="badge-plain">Static · Zero Backend</span>
         </div>
 

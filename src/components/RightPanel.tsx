@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { CLASSIFICATION_CODE, SURFACE_LABEL } from '../engine/constants';
+import type { KpiReport } from '../engine/analysis';
 import type { EnergyReport, RayPath, TraceResult } from '../engine/types';
 import { RAY_CLASSIFICATION_LABEL } from '../engine/types';
 import { CLASSIFICATION_COLORS } from '../render/colors';
@@ -7,6 +8,7 @@ import type { SelectionState } from '../state/types';
 
 interface RightPanelProps {
   result: TraceResult | null;
+  kpi: KpiReport | null;
   selection: SelectionState | null;
   onSelectSegment: (index: number) => void;
   onClearSelection: () => void;
@@ -218,7 +220,7 @@ function RayInspector({
   );
 }
 
-export function RightPanel({ result, selection, onSelectSegment, onClearSelection, running }: RightPanelProps) {
+export function RightPanel({ result, kpi, selection, onSelectSegment, onClearSelection, running }: RightPanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const hadSelection = useRef(false);
 
@@ -255,9 +257,44 @@ export function RightPanel({ result, selection, onSelectSegment, onClearSelectio
             <strong className="accent">{energy ? pct(energy.coupledPower, initial) : '—'}</strong>
           </div>
           <div className="kpi-row">
-            <span>반사판 기여 (Reflector)</span>
-            <strong>{energy ? pct(energy.reflectorPower, initial) : '—'}</strong>
+            <span>Reflector-assisted coupling</span>
+            <strong>{kpi ? pct(kpi.reflectorCoupledPower, kpi.initialPower) : '—'}</strong>
           </div>
+          <div className="kpi-row">
+            <span>Guided power @ Detector</span>
+            <strong>{kpi ? `${kpi.guidedPower.toFixed(4)} W` : '—'}</strong>
+          </div>
+          <div className="kpi-row">
+            <span>Detector power density</span>
+            <strong>{kpi ? `${kpi.guidedPowerDensity.toExponential(2)} W/mm²` : '—'}</strong>
+          </div>
+          <div className="kpi-row">
+            <span>Uniformity (min/max) @ ROI end</span>
+            <strong>{kpi?.uniformity ? kpi.uniformity.uniformity.toFixed(4) : '—'}</strong>
+          </div>
+          <div className="kpi-row">
+            <span>CV · Hot spot</span>
+            <strong>
+              {kpi?.uniformity ? `${kpi.uniformity.cv.toFixed(3)} · ${kpi.uniformity.hotSpot.toFixed(2)}` : '—'}
+            </strong>
+          </div>
+          <div className="kpi-row">
+            <span>Optical mixing distance</span>
+            <strong>
+              {kpi?.mixing.distanceMm == null
+                ? kpi
+                  ? '미달'
+                  : '—'
+                : `${kpi.mixing.distanceMm.toFixed(2)} mm`}
+            </strong>
+          </div>
+          {kpi?.uniformity && (
+            <div className="kpi-footnote">
+              U basis: ROI {kpi.roi.x0}–{kpi.roi.x1} mm · station X {kpi.uniformityStationX?.toFixed(1) ?? '—'} mm ·{' '}
+              {kpi.uniformityBins ?? '—'} Y bins · {kpi.rayCount.toLocaleString()} rays · noise ±
+              {(kpi.uniformity.relNoise * 100).toFixed(1)} %
+            </div>
+          )}
           <div className="kpi-row">
             <span>Top leakage</span>
             <strong>{energy ? pct(energy.topLeakage, initial) : '—'}</strong>
