@@ -1,0 +1,218 @@
+/**
+ * GEISLI Engine v1.0 — core type definitions.
+ *
+ * This module is pure TypeScript: it must never import React, Three.js or any
+ * browser-only API. Everything here runs unchanged in a Web Worker, in Node
+ * (Vitest) or on the main thread.
+ *
+ * Coordinate system (right-handed, millimetres):
+ *   X : propagation into the LGP (entrance face at X = 0, LEDs at X < 0)
+ *   Y : LED array / pitch direction
+ *   Z : LGP thickness direction (top face at +Z)
+ *
+ * Emission direction from horizontal angle theta and vertical angle phi:
+ *   dx = cos(phi) * cos(theta)
+ *   dy = cos(phi) * sin(theta)
+ *   dz = sin(phi)
+ * UI uses degrees, the engine works in radians.
+ */
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export type RayClassification =
+  | 'direct-coupling'
+  | 'reflector-assisted-coupling'
+  | 'internal-reflection'
+  | 'total-internal-reflection'
+  | 'top-leakage'
+  | 'bottom-leakage'
+  | 'side-leakage'
+  | 'absorbed'
+  | 'terminated';
+
+export const RAY_CLASSIFICATIONS: RayClassification[] = [
+  'direct-coupling',
+  'reflector-assisted-coupling',
+  'internal-reflection',
+  'total-internal-reflection',
+  'top-leakage',
+  'bottom-leakage',
+  'side-leakage',
+  'absorbed',
+  'terminated',
+];
+
+export const RAY_CLASSIFICATION_LABEL: Record<RayClassification, string> = {
+  'direct-coupling': 'Direct Coupling',
+  'reflector-assisted-coupling': 'Reflector-assisted Coupling',
+  'internal-reflection': 'Internal Reflection',
+  'total-internal-reflection': 'Total Internal Reflection',
+  'top-leakage': 'Top Leakage',
+  'bottom-leakage': 'Bottom Leakage',
+  'side-leakage': 'Side Leakage',
+  absorbed: 'Absorbed',
+  terminated: 'Terminated',
+};
+
+export type InteractionType =
+  | 'emission'
+  | 'refraction-in'
+  | 'refraction-out'
+  | 'fresnel-reflect'
+  | 'tir'
+  | 'specular-reflect'
+  | 'lambertian-reflect'
+  | 'absorption'
+  | 'escape'
+  | 'termination';
+
+export type Medium = 'air' | 'lgp';
+
+export interface SurfaceRef {
+  id: number;
+  label: string;
+}
+
+/** One straight propagation leg terminated by an optical interaction. */
+export interface RaySegment {
+  /** Segment start position (mm). */
+  start: Vec3;
+  /** Segment end position (mm). */
+  end: Vec3;
+  /** Geometric length in mm. */
+  length: number;
+  /** Surface the segment ended on; -1 when it escaped to free space. */
+  surfaceId: number;
+  surfaceLabel: string;
+  /** Medium the light travelled in during this segment. */
+  medium: Medium;
+  /** Branch index: 0 is the primary chain, >0 are split-off branches. */
+  branch: number;
+  /** Optical power at the start of the segment (W). */
+  startPower: number;
+  /** Optical power incident on the surface after medium attenuation (W). */
+  incidentPower: number;
+  /** Power carried away by the reflected branch (W). */
+  reflectedPower: number;
+  /** Power carried away by the transmitted branch (W). */
+  transmittedPower: number;
+  /** Power absorbed at this interaction (W). */
+  absorbedPower: number;
+  /** Angle between the incident ray and the surface normal, degrees. */
+  incidentAngleDeg: number | null;
+  /** Refraction angle (from the normal), degrees. */
+  refractionAngleDeg: number | null;
+  /** Reflection angle (from the normal), degrees. */
+  reflectionAngleDeg: number | null;
+  /** Refractive index on the incident side. */
+  n1: number | null;
+  /** Refractive index on the transmission side. */
+  n2: number | null;
+  /** Unpolarised Fresnel reflectance of this interface (0..1). */
+  fresnelReflectance: number | null;
+  interaction: InteractionType;
+}
+
+export type TerminationReason =
+  | 'escaped'
+  | 'absorbed'
+  | 'max-bounces'
+  | 'power-threshold'
+  | 'guarded'
+  | 'cancelled';
+
+export interface RayPath {
+  id: number;
+  /** LED index that emitted the ray (0-based). */
+  sourceId: number;
+  initialPower: number;
+  finalPower: number;
+  segments: RaySegment[];
+  classification: RayClassification;
+  termination: TerminationReason;
+  /** Total geometric path length, mm. */
+  pathLength: number;
+  /** Number of Fresnel/TIR internal reflections inside the LGP. */
+  internalReflections: number;
+  tirCount: number;
+  /** True when the ray entered the LGP through the entrance face directly. */
+  directCoupling: boolean;
+  /** True when the ray reached the LGP after a reflector bounce. */
+  reflectorAssisted: boolean;
+  /** Surface through which the ray finally left the LGP (0 if never left). */
+  exitSurfaceId: number;
+  endPosition: Vec3;
+  endDirection: Vec3;
+  /** Horizontal/nominal emission angle in degrees (theta). */
+  emissionThetaDeg: number;
+  /** Vertical/nominal emission angle in degrees (phi). */
+  emissionPhiDeg: number;
+}
+
+export interface EnergyReport {
+  initial: number;
+  /** Power that actually crossed the entrance face into the LGP (W). */
+  coupledPower: number;
+  /** Power reflected by the reflector at least once (W, not an energy bucket). */
+  reflectorPower: number;
+  topLeakage: number;
+  bottomLeakage: number;
+  sideLeakage: number;
+  absorbed: number;
+  terminated: number;
+  residual: number;
+  /** Sum of all accounted buckets. */
+  accounted: number;
+  /** initial - accounted. */
+  balanceError: number;
+  /** balanceError / initial. */
+  relativeError: number;
+}
+
+export interface RayCountSummary {
+  rays: number;
+  segments: number;
+  byClassification: Record<RayClassification, number>;
+  byClassificationPower: Record<RayClassification, number>;
+}
+
+export interface TraceStats {
+  elapsedMs: number;
+  raysPerSecond: number;
+  segments: number;
+}
+
+export interface TraceResult {
+  energy: EnergyReport;
+  summary: RayCountSummary;
+  stats: TraceStats;
+  /** Compact render buffers (structure-of-arrays) for the 3D viewport. */
+  buffer: TraceBuffer;
+}
+
+/** Structure-of-arrays render buffer; one entry per segment. */
+export interface TraceBuffer {
+  count: number;
+  /** 6 floats per segment: x1,y1,z1,x2,y2,z2 */
+  positions: Float32Array;
+  /** ray index per segment */
+  rayIndex: Uint32Array;
+  /** surface id per segment (0 = free space) */
+  surfaceId: Uint16Array;
+  /** optical power at segment start, W */
+  power: Float32Array;
+  /** path length accumulated at segment start, mm */
+  pathLength: Float32Array;
+  /** emission angle magnitude, deg */
+  emissionAngleDeg: Float32Array;
+  /** source LED index */
+  sourceId: Uint16Array;
+  /** interaction type code per segment */
+  interaction: Uint8Array;
+  /** classification code per segment */
+  classification: Uint8Array;
+}
