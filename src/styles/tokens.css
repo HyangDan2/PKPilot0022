@@ -1,0 +1,69 @@
+/* HD2Lab design tokens — Soft Iris (light, default) / Navy & Lavender (dark) */
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #fafafd;
+  --bg-deep: #f2f1f9;
+  --panel: #ffffff;
+  --panel-alt: #f7f6fc;
+  --panel-sunken: #f1eff9;
+  --border: #e4e1f0;
+  --border-strong: #d4d0e6;
+  --text: #1b1a25;
+  --text-mid: #4c4a60;
+  --text-dim: #6f6c85;
+  --accent: #8b6ce8;
+  --accent-strong: #6438d6;
+  --accent-soft: #efeaff;
+  --accent-line: #c9b9f7;
+  --good: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --info: #0369a1;
+  --viewport-top: #fbfaff;
+  --viewport-bottom: #e9e6f6;
+  --grid: #d9d5ea;
+  --grid-strong: #c3bddb;
+  --shadow: 0 1px 2px rgba(31, 24, 71, 0.06), 0 8px 24px rgba(31, 24, 71, 0.06);
+  --shadow-pop: 0 8px 32px rgba(31, 24, 71, 0.16);
+  --ray-selected: #111827;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0b1020;
+  --bg-deep: #070b16;
+  --panel: #111830;
+  --panel-alt: #0e1428;
+  --panel-sunken: #0c1224;
+  --border: #212a4a;
+  --border-strong: #33406b;
+  --text: #e9e7f6;
+  --text-mid: #c2bfd8;
+  --text-dim: #918ea9;
+  --accent: #a78bfa;
+  --accent-strong: #c4b5fd;
+  --accent-soft: #1b2242;
+  --accent-line: #4c3f86;
+  --good: #4ade80;
+  --warn: #fbbf24;
+  --bad: #f87171;
+  --info: #38bdf8;
+  --viewport-top: #0a0f1e;
+  --viewport-bottom: #05080f;
+  --grid: #1d2542;
+  --grid-strong: #2c3760;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.35);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
+  --ray-selected: #ffffff;
+}
+
+:root {
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Pretendard', 'Apple SD Gothic Neo',
+    'Malgun Gothic', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, 'SF Mono', 'JetBrains Mono', 'Roboto Mono', Menlo,
+    Consolas, monospace;
+  --header-h: 46px;
+  --radius: 6px;
+  --radius-sm: 4px;
+}
