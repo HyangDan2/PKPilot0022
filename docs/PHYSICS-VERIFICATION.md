@@ -1,7 +1,7 @@
-# Physics Verification & QA — GEISLI Engine v1.0 / LUMINÉA R1.0.0-rc.1
+# Physics Verification & QA — GEISLI Engine v1.0 / LUMINÉA R1.0.0-rc.2
 
-실행: `npm test` (Vitest, Node) — **95 tests / 5 files / all passing**.
-E2E: `npm run e2e` (Playwright/Chromium, GitHub Pages subpath) — **25/25 PASS**.
+실행: `npm test` (Vitest, Node) — **128 tests / 7 files / all passing**.
+E2E: `npm run e2e` (Playwright/Chromium, GitHub Pages subpath) — **34/34 PASS**.
 
 | 파일 | 범위 |
 | --- | --- |
@@ -10,6 +10,8 @@ E2E: `npm run e2e` (Playwright/Chromium, GitHub Pages subpath) — **25/25 PASS*
 | `tests/phy-detector-analysis.test.ts` | **PHY-12**, Detector 비침투성·필터·자동 위치, WO-05 KPI |
 | `tests/sweep.test.ts` | WO-06 1D/2D Sweep, Ranking, 광속 정규화, 취소, CSV |
 | `tests/project-geometry.test.ts` | WO-01 Geometry Kernel, P0/P3 Schema |
+| `tests/rc2-physics.test.ts` | **PHY-FIX-01~06 · ADD-01~04** (RC2) |
+| `tests/rc2-reference.test.ts` | **ADD-05 REF-01~05** 해석해 대조 (RC2) |
 
 ---
 
@@ -77,28 +79,59 @@ Ray Classification Filter는 **광선 종료 시 결정된 최종 분류**를 �
 
 ---
 
-## Default Demo 측정값 (10,000 rays · seed 20261202)
+## RC2 — Reference cases (ADD-05)
 
-```
-initial          5.000000 W
-coupled          4.363 W     (87.26 %)
-guided @ primary 4.093 W
-uniformity       0.7891      (ROI end 29.5 mm · 40 Y bins)
-mixing distance  23.91 mm    (U ≥ 0.75 · 3 consecutive stations)
-balance error    −1.155e-14  (요구 1e-6 이하)
-segments         504,299
-elapsed          1.42 s (Node 1 core, Detector 계측 포함)
-```
+`npx vite-node scripts/rc2-report.ts`로 재생성합니다.
 
-### 해석 노트
-- 결합 효율 87.26 %는 LED가 반구로 방출하는 광 중 1.5 mm 두께의 입광면에 실제로 도달하는 비율과
-  Fresnel 반사(수직 3.87 %, 경사에서 증가)를 반영합니다.
-- **Top/Bottom 누설이 0에 가까운 것은 정상입니다.** 입광면에서 굴절된 광의 내부 각도는 최대 42.16°
-  이므로 상·하면 법선 기준 입사각이 항상 47.8° 이상이 되어 전반사합니다. R1은 광추출 패턴을
-  제외하므로 결합된 광은 단면(Side)으로 빠져나갑니다.
-- `terminated`와 `residual`은 각각 Max bounce 종료와 임계 미만 branch이며, 에너지 수지에 포함됩니다.
-- Mixing Distance는 Ray Count에 민감합니다. 10k에서 23.91 mm, 50k에서 약 21 mm로 수렴하며,
-  UI는 station별 통계적 Noise를 표시합니다.
+| Case | 항목 | 해석해 / 기준 | GEISLI 결과 | 허용오차 | 판정 |
+| --- | --- | --- | --- | --- | --- |
+| REF-01 | Air 1.0 → PMMA 1.49 수직 입사 R | 0.038725182 | 0.038725182 W | rel. 1e-4 | ✅ |
+| REF-01 | Transmitted T | 0.961274818 | 0.961274818 W | rel. 1e-4 | ✅ |
+| REF-02 | 45° 입사 굴절각 | 28.331246° | 28.331246° | ±0.01° | ✅ |
+| REF-02 | 동일 면 Fresnel R | 0.048844951 | 0.048844951 | 1e-9 | ✅ |
+| REF-03 | 임계각 (n=1.49) | 42.155184° | 42.155184° | ±0.01° | ✅ |
+| REF-03 | φ=40° 광선 TIR | 다중 반사 | 48 TIR segments, 최소 입사 64.44°, R = 1 | — | ✅ |
+| REF-04 | 반사판 無 / 有 결합효율 | 증가 | 87.311 % → 88.400 % (2,500 rays) | > 0 | ✅ |
+| REF-04 | Reflector-assisted power | > 0 | 0.0544 W (분리 집계) | — | ✅ |
+| REF-05 | 기하학적 최초 중첩 거리 | 1.443 mm ((p/2)/tan60°) | — | — | 기준값 |
+| REF-05 | 50 % 혼합 거리 (100k) | ≥ 1.443 mm, ≤ 12× | **9.84 mm** | 구간 | ✅ |
+| REF-05 | 75 % 혼합 거리 (100k) | — | **18.28 mm** (confidence high) | — | ✅ |
+
+REF-05의 기하학적 값은 두 LED 상이 처음 겹치는 거리이며, 실제 min/max 50 % 도달 거리는 그보다
+뒤입니다(약 6.8×). 해석해가 아닌 공학적 기준값이므로 허용 구간으로 판정합니다.
+
+---
+
+## RC2 — Default Demo 측정값
+
+`seed 20261202`, 기본 프로젝트(30 × 30 × 1.5 mm PMMA, 5 LED @ 5 mm, R 98 % 반사판).
+
+| 항목 | 10,000 rays (Preview) | 100,000 rays (Standard) |
+| --- | --- | --- |
+| Initial / Coupled | 5.0000 / 4.3614 W | 5.0000 / 4.3747 W |
+| Coupling Efficiency | 87.227 % | 87.495 % |
+| Entrance Reflected / Transmitted | 0.3531 / 4.3614 W | 0.3537 / 4.3747 W |
+| Guided Power @ primary | 4.0914 W | 4.1045 W |
+| Uniformity (Shading edge) | 0.39 % | 0.49 % |
+| Uniformity (ROI end) | 71.39 % | 90.13 % |
+| Zero-hit bin ratio · ESS | 0.0 % · 39.8 | 0.0 % · 40.0 |
+| Half-run Convergence Δ | −0.0565 | −0.0103 |
+| Mixing Distance (U ≥ 0.75) | `insufficient-sampling` | **18.28 mm** (`achieved`) |
+| Energy balance (relative) | −1.47e-14 | −9.67e-13 |
+| Elapsed (Node, 1 core) | 1.45 s | 9.86 s |
+
+### 해석 노트 (RC2)
+
+- **ROI-end Uniformity 71 % → 90 %** 차이는 표본 수렴의 결과입니다. 10k에서는 half-run 대비 5.7 pp
+  차이가 나 Confidence가 `insufficient`로 내려가고, Mixing Distance는 PASS로 확정되지 않습니다.
+  Precision(100k 이상)에서 18.28 mm로 수렴합니다.
+- **Shading-edge Uniformity 0.4 %**는 정상입니다. Primary Detector가 X = 2 mm(차폐 끝단)에 있어 LED
+  사이가 아직 어둡고, Zero-power/저광량 bin을 제외하지 않기 때문입니다. 두 Uniformity는 서로 다른
+  KPI로 분리 보고됩니다.
+- 결합 효율 87.2 %는 LED가 반구로 방출하는 광 중 1.5 mm 입광면에 도달하는 비율과 Fresnel 반사
+  (수직 3.87 %, 경사에서 증가)를 반영합니다. `re-entry`는 Coupling에 중복 합산되지 않습니다.
+- Top/Bottom 누설이 0에 가까운 것은 정상입니다(내부 각도 ≤ 42.16° → 상·하면 TIR). R1은 광추출
+  패턴을 제외하므로 결합된 광은 단면(Side)으로 빠져나갑니다.
 
 ---
 
@@ -110,7 +143,8 @@ elapsed          1.42 s (Node 1 core, Detector 계측 포함)
 | Max bounce 도달 | `terminated`로 집계, 예산 폐쇄 |
 | Min power 이하 branch | `residual`로 집계, 예산 폐쇄 |
 | Reflector 흡수 (R = 0.5) | `absorbed` 증가, 상대 오차 < 1e-9 |
-| Physical Shading 흡수 | `absorbed` 증가, 상대 오차 < 1e-9 |
+| Physical Shading 흡수 (absorbing) | `absorbed` 증가, 투과 0, 상대 오차 < 1e-9 |
+| Shading 반사 (reflecting, R = 0.9) | `absorbed` = 1 − R, 상대 오차 < 1e-9 |
 | Bulk absorption OFF | 항등식 유지 |
 | Detector 4종 활성 | 경로·에너지 불변, Detector 유량은 수지 미합산 |
 
@@ -127,20 +161,22 @@ elapsed          1.42 s (Node 1 core, Detector 계측 포함)
 | Simulation Cancel 정상 동작 | ✅ E2E: 100k 취소 후 UI idle 복귀 |
 | 반복 Simulation 메모리 증가 없음 | ✅ Worker 결과 교체·Transferable, E2E 반복 실행 |
 | 외부 API Request 없음 | ✅ E2E 외부 호스트 요청 0 |
-| GitHub Pages Subpath 정상 동작 | ✅ `/PKPilot0022/` 25/25 |
+| GitHub Pages Subpath 정상 동작 | ✅ `/PKPilot0022/` 34/34 |
 | 실제 GitHub Pages 환경 필수 E2E | ✅ Chromium(SwiftShader) subpath 재현 |
 
 ---
 
 ## E2E 결과 (요약)
 
-`docs/e2e-results.txt` 참조 — **25/25 PASS**
+`docs/e2e-results.txt` 참조 — **34/34 PASS**
 
 - App boots from `/PKPilot0022/` · 3D canvas · Default project
-- Detector heatmap draw · Mixing Distance · Uniformity basis · Energy balance
+- 4 Workspaces · Property Drawer open/close · stale marking on geometry change
+- Detector heatmap draw · Mixing Distance · Uniformity split (edge / ROI end) · Sampling confidence
+- Entrance Fresnel accounting · Energy balance
 - Detector selector · Detector visibility · Section/clipping slider
 - Light/Dark theme
-- 1D Sweep ranking (3 cases) · Sweep CSV · 2D Sweep parameter heatmap (9 cases)
+- 1D Sweep ranking (3 cases) · per-case confidence · Sweep CSV (validity columns) · 2D heatmap (9 cases)
 - Project JSON export/import (detectors + analysis preserved)
 - Local snapshot save/restore
 - Repeated 10k simulations: heap growth 0.0 MB (bounded)

@@ -1,4 +1,29 @@
-# Performance Benchmark — GEISLI Engine v1.0 / LUMINÉA R1.0.0-rc.1
+# Performance Benchmark — GEISLI Engine v1.0 / LUMINÉA R1.0.0-rc.2
+
+## RC2 (2026-12-03) — RC1 baseline 대비
+
+측정 환경: Linux x64, Node v20.18.0, 단일 코어, `vite-node`, Detector 계측 + KPI 포함.
+
+| Preset | Ray Count | RC1 | **RC2** | 변화 |
+| --- | ---: | ---: | ---: | ---: |
+| Preview | 10,000 | 1.27 s | **1.40 s** | +10 % |
+| Standard | 100,000 | 8.03 s | **9.24 s** | +15 % |
+| Precision | 1,000,000 | 65.4 s | **71.8 s** | +10 % |
+
+처리량: 7,144 / 10,822 / 13,933 rays/s. 에너지 수지: 1M에서 −1.99e-11 (요구 1e-6 이하).
+
+**변화 원인** (불필요한 최적화는 하지 않음):
+1. Detector별 Source/Classification 필터를 교차마다 평가(RC1은 광선당 1회 전역 판정).
+2. Entrance Fresnel Accounting(Incident/Reflected/Transmitted/First-entry/Re-entry) 추가.
+3. X-scan이 LGP 내부 여부와 Y·Z 단면 포함 여부를 매 Segment마다 검사.
+4. RC2 H/V 배광 샘플링(축별 inverse-CDF) — RC1 대비 축 테이블 조회 비용.
+5. 결과 수명주기 메타데이터(config hash) 계산은 시뮬레이션 외부에서 1회.
+
+**해석**: RC1 대비 10~15 % 증가이며 G4 허용 범위(성능 회귀 사유 보고 조건) 내로 판단합니다.
+
+---
+
+# RC1 benchmark (참고)
 
 측정일: 2026-12-02
 환경: Linux x64, Node v20.18.1, 단일 코어, `vite-node` (V8 JIT 포함), **Detector 계측 + KPI 분석 포함**.

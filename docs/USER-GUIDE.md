@@ -1,3 +1,42 @@
+# LUMINÉA User Guide — R1.0.0-rc.2
+
+## Workspaces
+
+상단 Global Toolbar: **Project | Design · Trace · Analysis · Sweep | Run · Export · Theme**.
+Workspace를 바꿔도 프로젝트와 결과는 유지되며 시뮬레이션이 다시 실행되지 않습니다. 프로젝트나 물리
+설정을 바꾸면 기존 결과는 **STALE**로 표시되고, Status Bar와 Project chip에 표시됩니다.
+
+### Design
+- 좌측 **Model Tree**에서 객체를 고르면 우측 **Property Drawer**가 열립니다. 빈 곳을 클릭하거나 `Esc`로
+  선택을 해제하면 Drawer가 닫히고 Viewport가 넓어집니다.
+- Tree·Viewport 클릭·Drawer는 같은 선택 상태를 공유합니다.
+- 각 항목은 요약값만 표시합니다(LGP 30×30×1.5 mm, LED 5 / pitch 5 mm, Reflector R 98 % 등).
+
+### Trace
+- **Single | Fan | Distribution** 중 하나의 설정만 표시됩니다.
+- Viewport에서 광선을 클릭하면 **Ray Inspector**가 열려 Source / Segment / 입사·굴절·반사각 / 광량을
+  보여줍니다. 선택하지 않으면 표시되지 않습니다.
+- View 제어(Perspective/Top/Side/Front/Fit/Section/Ray/Object Transparency/Colouring)는 Viewport 안에
+  있습니다.
+
+### Analysis
+- 상단에 4개 판단 KPI: **Coupling Efficiency · Shading-edge Uniformity · Mixing Distance · Guided Power**.
+- Detector Context는 접을 수 있으며, Detector 선택·위치·ROI·Crossing·고정 색 범위·CSV Export를 제공합니다.
+- 상세 KPI(13종)와 추가 차트는 **Detail KPIs & Diagnostics**에 있습니다.
+- Shading-edge Uniformity와 ROI-end Uniformity는 서로 다른 값입니다. Sampling 부족은 별도로
+  표시되며, Sampling이 부족하면 Mixing Distance가 PASS로 확정되지 않습니다.
+
+### Sweep
+- 1D/2D, Parameter X/Y, Start/End/Step, Objective, Constraints, Rays per Case를 설정합니다.
+- Case Ranking과 Best Case는 **유효한 물리 결과 + 충분한 Sampling**만 대상으로 하며, 제외된 Case는
+  `LOW SAMPLE` / `INVALID`로 별도 표시됩니다.
+
+### Mobile
+- 좁은 화면에서는 Viewport 중심으로 표시되고, Model Tree와 Property/Ray Inspector는 하단 바 버튼으로
+  Drawer 형태로 엽니다.
+
+---
+
 # LUMINÉA User Guide (R1.0.0-rc.1 · P0–P6)
 
 ## 1. 화면 구성

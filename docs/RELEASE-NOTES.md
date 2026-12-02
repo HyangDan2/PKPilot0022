@@ -1,4 +1,48 @@
-# Release Notes — LUMINÉA R1.0.0-rc.1
+# Release Notes — LUMINÉA R1.0.0-rc.2
+
+**Release date**: 2026-12-03
+**Branch**: `fix/r1-rc2-qualification`
+**Base**: `feat/r1-optical-workbench` @ `0e2cf3f` (RC1)
+**Work Order**: WO-R1-RC2 + ADDENDUM (Rev.1) ADD-01~05
+**Engine**: GEISLI Engine v1.0
+**Status**: Release Candidate — PO 승인 전 `main` 머지·정식 배포 금지
+
+---
+
+## Highlights (RC2)
+
+- **4 Workspaces** — Design · Trace · Analysis · Sweep, with one global toolbar (Run / Cancel / Export /
+  Theme). Workspace switching never resets the project or re-runs the solver.
+- **Design Master–Detail** — Model Tree (232 px) + maximised 3D Viewport + Property Drawer that opens only
+  for the selected object (tree ↔ viewport ↔ drawer selection sync, Esc closes and restores the viewport).
+- **Trace Context Controls** — Single / Fan / Distribution controls are mutually exclusive; Ray Inspector
+  appears only when a ray or segment is selected; view controls moved inside the viewport.
+- **Analysis KPI band** — Coupling Efficiency · Shading-edge Uniformity · Mixing Distance · Guided Power.
+  The former 13-KPI block moved to a collapsible detail area; shading-edge and ROI-end uniformity are
+  separate quantities.
+- **Sweep Workspace** — 1D/2D, per-case sampling confidence, Best Case/Ranking restricted to valid physics.
+- **물리 교정 PHY-FIX-01~06 + ADD-01~05** — 아래 상세. 회귀 PHY-01~15 유지, 신규 128 tests 전부 통과.
+- **정적 배포** — subpath E2E 34/34, 외부 요청 0, 콘솔 에러 0. 성능 10k 1.40 s / 100k 9.24 s /
+  1M 71.8 s (RC1 대비 +10~15 %, 원인은 §Performance).
+
+---
+
+## Physics corrections (Release Blocker)
+
+| 항목 | 내용 |
+| --- | --- |
+| PHY-FIX-01 / ADD-02 | ROI **전체** bin으로 Uniformity 평가. Zero-power Bin 제외 금지 → `[100,100,0,0,100,100,0,0]` = **0 %**. 전 구간 0이면 유효 수치 없음. Uniformity와 Sampling Confidence(Zero-hit ratio · ESS · Noise · Convergence) 분리 |
+| PHY-FIX-02 | LGP Internal X-scan — LGP 내부 전파 Segment만 Guided Power로 계측, 외부 Air Path는 `externalForward/Backward`로 분리. Forward/Backward/Net 각각 보존 |
+| PHY-FIX-03 / ADD-01 | Detector별 Source · Classification · Crossing Direction 필터 독립 적용(RC1 전역 필터 버그 제거). 최종 광선 분류만 사용. 전체 Ray Path는 요청 시에만 보관 |
+| PHY-FIX-04 / ADD-04 | `horizontalHalfAngleDeg` · `verticalHalfAngleDeg` · `horizontalCutoffDeg` · `verticalCutoffDeg` 독립 정의, 3D 입체각 정규화. 1D/2D Sweep 상호 덮어쓰기 방지. RC1 Schema 마이그레이션 + 경고 |
+| PHY-FIX-05 | Entrance Fresnel Accounting — Incident / Reflected / Transmitted / First-entry / Re-entry 분리. Coupling은 최초 입광 기준. Air 1.0 → PMMA 1.49 수직입사 R 0.038725 W / T 0.961275 W |
+| PHY-FIX-06 | Shading 경계 `reference` / `absorbing` / `reflecting` — 불투명 경계 투과 0, A + R = 1, 에너지 보존 |
+| ADD-03 | Result Lifecycle — Project Revision + Config Hash + Run ID + Status, Trace/Sweep 독립 보관, 지연·이전 Run 메시지 폐기 |
+| ADD-05 | REF-01~05 해석해 대조 (docs/PHYSICS-VERIFICATION.md §RC2) |
+
+---
+
+# Appendix — RC1 release notes (LUMINÉA R1.0.0-rc.1)
 
 **Release date**: 2026-12-02
 **Branch**: `feat/r1-optical-workbench`

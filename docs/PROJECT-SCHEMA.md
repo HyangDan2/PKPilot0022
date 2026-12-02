@@ -1,10 +1,11 @@
-# LUMINÉA Project JSON — Schema 1.0.0
+# LUMINÉA Project JSON — Schema 1.1.0 (RC2)
 
 프로젝트 파일은 Geometry · Material · Source · Reflector · Shading · Simulation · Analysis의 단일
 정본(single source of truth)입니다. 물리 엔진과 3D 뷰포트가 **같은 객체**를 참조합니다.
 
-- `schemaVersion`은 필수이며 현재 지원 버전은 `1.0.0`입니다.
+- `schemaVersion`은 필수이며 현재 지원 버전은 `1.0.0`(RC1)과 `1.1.0`(RC2)입니다.
 - 스키마는 append-only로 진화합니다. 필드명과 Surface ID는 변경하지 않습니다.
+- RC1 파일은 Import 시 RC2로 자동 마이그레이션되며, RC1 필드는 파일에 그대로 남습니다(§RC2 마이그레이션).
 - 파일 확장자: `.json` (UI: 프로젝트 → 프로젝트 JSON 저장/불러오기)
 - Import 시 `validateProject()`가 범위·필수 필드를 검사하고, 실패하면 데모 기준값으로 안전 복구합니다.
 
@@ -51,9 +52,13 @@
 | `powerPerLed` | W | 1 | LED 1개당 상대 광속 |
 | `sourceType` | enum | `rectangular` | `point` · `rectangular` |
 | `distribution.kind` | enum | `lambertian` | `lambertian` · `generalized-lambertian` · `uniform` · `custom` |
-| `distribution.halfIntensityAngleDeg` | deg | 60 | (0, 90] |
-| `distribution.cutoffAngleDeg` | deg | 90 | (0, 90], 하드 컷오프 |
-| `distribution.axis` | enum | `both` | `horizontal` · `vertical` · `both` |
+| `distribution.horizontalHalfAngleDeg` | deg | 60 | RC2 · 수평(Pitch, θ) 반치각 (0, 90] |
+| `distribution.verticalHalfAngleDeg` | deg | 60 | RC2 · 수직(두께, φ) 반치각, H와 독립 (0, 90] |
+| `distribution.horizontalCutoffDeg` | deg | 90 | RC2 · 수평 하드 컷오프 (0, 90] |
+| `distribution.verticalCutoffDeg` | deg | 90 | RC2 · 수직 하드 컷오프 (0, 90] |
+| `distribution.halfIntensityAngleDeg` | deg | 60 | **RC1 legacy** — 마이그레이션 입력으로만 사용 |
+| `distribution.cutoffAngleDeg` | deg | 90 | **RC1 legacy** — 마이그레이션 입력으로만 사용 |
+| `distribution.axis` | enum | `both` | **RC1 legacy** — `horizontal` · `vertical` · `both` |
 | `distribution.custom[]` | — | [] | `{thetaDeg, phiDeg, relativeIntensity}` |
 | `distribution.customName` | string? | — | CSV 파일명 |
 
@@ -71,8 +76,9 @@
 | 필드 | 기본값 | 설명 |
 | --- | --- | --- |
 | `length` | 2 | 입광면 기준 차폐 길이 (mm) |
-| `mode` | `reference` | `reference`(평가 영역, 광선 무영향) · `physical`(이상 흡수 경계) |
-| `absorptance` | 1 | Physical 모드 흡수율 |
+| `mode` | `reference` | `reference`(광선 무영향) · `absorbing`(A 흡수, 1−A 내부 반사, T=0) · `reflecting`(R 반사, 1−R 흡수, T=0) |
+| `absorptance` | 1 | Absorbing 모드 흡수율 (0–1) |
+| `reflectance` | 0 | Reflecting 모드 반사율 (0–1) |
 
 ### `detectors[]` *(P3 예약)*
 현재는 빈 배열입니다. 하위 호환을 위해 슬롯을 유지합니다.
@@ -186,7 +192,7 @@ theta_deg,phi_deg,relative_intensity
 
 ## P3 확장 — `detectors[]` · `analysis` · `savedCases[]`
 
-스키마 버전은 `1.0.0`을 유지하며, 아래 필드는 append-only로 추가되었습니다. P0–P2 파일을 불러오면
+스키마 버전은 `1.1.0`을 사용하며(RC1 파일은 `1.0.0` 그대로 허용), 아래 필드는 append-only로 추가되었습니다. P0–P2 파일을 불러오면
 `detectors`/`analysis`/`savedCases`가 기본값으로 보정됩니다.
 
 ### `detectors[]`
@@ -223,9 +229,19 @@ theta_deg,phi_deg,relative_intensity
 | `roiStartX` / `roiEndX` | 2 / 30 mm | Uniformity 평가 ROI |
 | `uniformityThreshold` | 0.75 | Mixing Distance 판정 Min/Max |
 | `mixingConsecutive` | 3 | 연속 만족 station 수 |
-| `minCellRays` | 3 | Uniformity 포함 최소 교차 수 |
+| `minCellRays` | 3 | RC1에서는 Uniformity 제외 기준, RC2에서는 Confidence 참고값으로만 사용 |
+| `confidence` | 아래 표 | RC2 · Sampling Confidence 임계 |
 | `xScanStations` | 32 | 가상 X 단면 수 (4…400) |
 | `xScanBins` | 40 | X 단면 Y 분해능 (4…256) |
+
+#### `analysis.confidence` *(RC2)*
+
+| 필드 | 기본값 | 설명 |
+| --- | --- | --- |
+| `minEffectiveSamples` | 30 | 가중 유효표본수 `(Σw)²/Σw²` 최소값 |
+| `maxZeroHitRatio` | 0.35 | ROI 내 Zero-hit Bin 비율 상한 |
+| `maxRelNoise` | 0.25 | 상대 통계 Noise `1/√(rays per bin)` 상한 |
+| `maxConvergenceDelta` | 0.05 | Half-run vs Full-run Uniformity 차이 상한 (절대값) |
 
 ### `savedCases[]`
 
@@ -236,6 +252,23 @@ theta_deg,phi_deg,relative_intensity
 | `createdAt` | ISO string | 저장 시각 |
 | `note` | string | 요약 (η · U) |
 | `metrics` | JSON | `{a,b,couplingEfficiency,uniformity,guidedPower,mixingDistance,rays}` |
+
+### RC2 마이그레이션 (schema 1.0.0 → 1.1.0)
+
+`parseProject()`는 RC1 파일을 읽을 때 다음을 **덮어쓰지 않고 덧붙입니다**.
+
+| RC1 | RC2 결과 |
+| --- | --- |
+| `halfIntensityAngleDeg` + `axis: both` | `horizontalHalfAngleDeg = verticalHalfAngleDeg = halfIntensityAngleDeg`, 컷오프도 동일 |
+| `axis: horizontal` | `horizontalHalfAngleDeg = halfIntensityAngleDeg`, `verticalHalfAngleDeg = 90`, `verticalCutoffDeg = 90` |
+| `axis: vertical` | `verticalHalfAngleDeg = halfIntensityAngleDeg`, `horizontalHalfAngleDeg = 90`, `horizontalCutoffDeg = 90` |
+| `shading.mode: physical` | `shading.mode = absorbing` + `reflectance = 0` (투과 0 명시) |
+| `analysis.confidence` 없음 | 기본 임계값 추가 |
+
+- 마이그레이션은 `MigrationReport { from, to, applied[], warnings[] }`로 보고되며 UI 메시지에 표시됩니다.
+- RC1 필드(`halfIntensityAngleDeg`, `cutoffAngleDeg`, `axis`)는 **삭제하지 않습니다**. 새 파일은 네 개의
+  독립 H/V 각도를 정본으로 사용합니다.
+- Export는 항상 `schemaVersion: "1.1.0"`으로 기록합니다.
 
 ### 검증 규칙 (P3 추가)
 
@@ -249,7 +282,7 @@ theta_deg,phi_deg,relative_intensity
 
 ```json
 {
-  "schemaVersion": "1.0.0",
+  "schemaVersion": "1.1.0",
   "detectors": [
     {
       "id": "det-primary",

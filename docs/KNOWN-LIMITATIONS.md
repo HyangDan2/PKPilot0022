@@ -1,4 +1,4 @@
-# Known Limitations — LUMINÉA R1.0.0-rc.1
+# Known Limitations — LUMINÉA R1.0.0-rc.2
 
 ## 물리·해석 범위
 
@@ -10,7 +10,8 @@
 4. **회절·간섭·Wave Optics 없음.**
 5. **표면 거칠기·산란(BSDF) 없음** — 반사판은 이상 정반사 + 이상 Lambertian의 혼합입니다.
 6. **LGP 단면(X = L)** 은 연마면으로 처리되어 Fresnel 투과/반사합니다.
-7. **Physical Shading**은 상면(입광 영역) 흡수 마스크입니다. 측면 차폐·프레임 형상은 없습니다.
+7. **Shading 경계**는 상면(입광 영역)의 `absorbing`/`reflecting` 마스크입니다. 측면 차폐·프레임 형상은
+   없으며, RC1의 `physical` 모드는 `absorbing`으로 마이그레이션됩니다.
 8. **광선 분기**는 Fresnel R/T를 결정론적으로 모두 추적합니다. 임계 파워 미만 branch는 잔여 광속으로
    집계됩니다.
 
@@ -24,20 +25,30 @@
 11. **Uniformity는 평가면에 의존합니다.** 본 릴리스는 ROI 끝단의 Y 방향 Min/Max를 사용합니다.
     Z(두께) 방향 분포나 면 전체 2D 균일도가 필요한 경우 Detector Grid 통계(`detectorUniformity`)를
     참고해야 하며, 두 값은 서로 다릅니다.
-12. **Mixing Distance는 Ray Count에 민감합니다.** 10k에서 23.9 mm, 50k에서 약 21 mm로 수렴합니다.
-    UI는 station별 통계적 Noise(1/√rays)를 표시하지만, 1,000 ray 이하에서는 판정이 불안정합니다.
-13. **Ray Classification Filter**는 광선 종료 시점의 최종 분류를 기준으로 합니다. 경로 중간의
-    상호작용 단위 필터가 아닙니다.
-14. **Detector Plane은 무한 평면이 아니라 지정 사각형**입니다. 면적 밖을 지나는 광선은 집계되지
+12. **Mixing Distance는 Ray Count에 민감합니다.** 10k에서는 half-run 대비 5.7 pp 차이로 Confidence가
+    `insufficient`가 되어 PASS가 확정되지 않고, 100k에서 18.28 mm로 수렴합니다(ROI-end Uniformity
+    71 % → 90 %). Confidence는 유효표본수 · zero-hit 비율 · 상대 Noise · half-run 수렴성으로 판정합니다.
+    **잔차 한계**: 아주 낮은 확률의 꼬리 bin(예: LGP 외곽 ±15 mm 가장자리)은 표본 수에 따라 늦게
+    밝아지므로, 표시된 Confidence가 `high`여도 KPI가 소수 % 움직일 수 있습니다. Qualification에는
+    Standard(100k) 이상을 권장합니다.
+13. **RC2 Uniformity는 Zero-power Bin을 포함합니다.** 따라서 광원이 덮지 않는 가장자리가 있는 설계는
+    Uniformity가 0 %로 보고될 수 있습니다(의도된 동작). 광원 범위를 넓히거나 ROI를 조정해 평가하세요.
+14. **Sampling Confidence는 평가 ROI 단위**입니다. Detector Grid 전체(2D)의 통계적 충분성은
+    `uniformityStats()`의 Confidence로 별도 확인해야 합니다.
+15. **Ray Classification Filter**는 광선 종료 시점의 최종 분류를 기준으로 합니다. 경로 중간의
+    상호작용 단위 필터가 아닙니다. 필터 변경은 누적 시점에 적용되므로 결과가 `STALE`이 되고 재해석이
+    필요합니다(Crossing Direction만 저장된 forward/backward에서 재계산).
+16. **Detector Plane은 무한 평면이 아니라 지정 사각형**입니다. 면적 밖을 지나는 광선은 집계되지
     않습니다.
 
 ## Parameter Sweep
 
-15. **각 Case의 Ray Count는 동일**하며, Case 수 × Ray Count가 총 연산량입니다. 2D Sweep은 최대
+17. **각 Case의 Ray Count는 동일**하며, Case 수 × Ray Count가 총 연산량입니다. 2D Sweep은 최대
     400 Case로 제한됩니다.
-16. **θ/φ Sweep은 단일 광선 빔 방향 Sweep**으로, 해당 각도로 고정하고 수직 방향을 팬으로 펼칩니다.
+18. **θ/φ Sweep은 단일 광선 빔 방향 Sweep**으로, 해당 각도로 고정하고 수직 방향을 팬으로 펼칩니다.
     LED 배광 반치각 Sweep(halfH/halfV)과는 다른 해석입니다.
-17. **Best Case는 사용자가 선택한 목적함수·제약조건에 대한 상대 순위**입니다. 절대적 최적 설계를
+19. **Best Case는 사용자가 선택한 목적함수·제약조건에 대한 상대 순위**이며, Sampling Confidence가
+    `insufficient`이거나 물리적으로 무효인 Case는 Ranking에서 제외됩니다. 절대적 최적 설계를
     보장하지 않으며, 광효율/균일도 Trade-off를 함께 봐야 합니다.
 18. **Sweep 결과는 KPI와 60-bin Y 프로파일만 저장**합니다. 전체 광선 경로는 보관하지 않습니다.
 
@@ -61,3 +72,11 @@
     실기기 검증은 RC 이후 과제입니다.
 27. **E2E는 로컬 정적 서버의 `/PKPilot0022/` subpath**로 GitHub Pages 환경을 재현합니다. 실제
     `github.io` 도메인 배포는 PO 승인 후 수행합니다.
+
+## RC2 UI 범위
+
+20. **PC 중심 Engineering Tool**입니다. 좁은 화면에서는 Viewport 중심 + Drawer/Bottom sheet로
+    전환되며, Desktop UI를 축소하지 않습니다. 900 px 이하에서 Model Tree·Property는 오버레이로 열립니다.
+21. **About/Engine Version**은 Product 메뉴 안과 Status Bar에 표시됩니다.
+22. **물리 결과는 Run 시점의 Project Configuration에 귀속**됩니다. Geometry/Property/Detector 필터를
+    바꾸면 결과가 `STALE`로 표시되며, Stale 값을 유효한 해석으로 표시하지 않습니다.

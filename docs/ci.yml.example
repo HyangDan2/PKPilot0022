@@ -9,6 +9,12 @@
 #   2) Settings → Pages → Source: GitHub Actions
 #   3) 이 파일을 `.github/workflows/deploy.yml`로 복사해 커밋
 #   4) Actions → Deploy LUMINÉA → Run workflow (또는 main 푸시)
+#
+# RC2 (WO-R1-RC2 §8.1) — 이 템플릿은 아래 Gate를 모두 포함합니다.
+#   TypeScript Check → Mandatory Unit Tests → Production Build → Pages Artifact → Deploy
+# GitHub App 토큰에 `workflows` 스코프가 없으면 이 파일을 .github/workflows/로 푸시할 때
+# 403이 반환됩니다. 그 경우 RC2는 이 파일을 "등록 가능한 배포 후보"로 제출하고 Pages
+# Qualification은 BLOCKED로 보고합니다.
 
 name: Deploy LUMINÉA
 
@@ -36,8 +42,10 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - run: npx vite-node scripts/rc2-report.ts > rc2-evidence.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
