@@ -321,11 +321,12 @@ async def main():
             await page.wait_for_selector('[data-testid="cancel-button"]', timeout=30000)
             await page.wait_for_timeout(350)
             await page.click('[data-testid="cancel-button"]')
-            await page.wait_for_timeout(1800)
-            report.check(
-                "Simulation cancel returns the UI to idle",
-                await page.locator('[data-testid="run-button"]').count() == 1,
-            )
+            idle = True
+            try:
+                await page.wait_for_selector('[data-testid="run-button"]', timeout=15000)
+            except Exception:
+                idle = False
+            report.check("Simulation cancel returns the UI to idle", idle)
             await page.screenshot(path=str(SHOTS / "e2e-06-trace-dark.png"))
 
             report.check("No external host requests", len(external) == 0, external[:5])
