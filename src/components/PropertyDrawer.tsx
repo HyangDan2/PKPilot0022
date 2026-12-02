@@ -1,0 +1,972 @@
+import { useRef } from 'react';
+import { MATERIAL_PRESETS } from '../engine/constants';
+import { parseDistributionCsv, summarizeDistribution } from '../engine/distribution';
+import { activeLed, activeReflector, confidenceThresholds } from '../engine/project';
+import type { DetectorConfig, ProjectFile } from '../engine/project';
+import { RAY_CLASSIFICATION_LABEL, RAY_CLASSIFICATIONS } from '../engine/types';
+import type { RayClassification } from '../engine/types';
+import type { ObjectSelection } from '../state/types';
+import { Field, NumberInput, RangeField, Section, Segmented, SelectField, Toggle } from './controls';
+
+interface PropertyDrawerProps {
+  project: ProjectFile;
+  selection: ObjectSelection;
+  update: (fn: (draft: ProjectFile) => void) => void;
+  onClose: () => void;
+  onSelect: (selection: ObjectSelection | null) => void;
+  onMessage: (text: string) => void;
+}
+
+const RAY_PRESETS = [
+  { label: 'Interactive', value: 1000 },
+  { label: 'Preview', value: 10000 },
+  { label: 'Standard', value: 100000 },
+  { label: 'Precision', value: 1000000 },
+];
+
+const KIND_OPTIONS = [
+  { value: 'lambertian' as const, label: 'Lambertian' },
+  { value: 'generalized-lambertian' as const, label: 'Generalized Lambertian' },
+  { value: 'uniform' as const, label: 'Uniform' },
+  { value: 'custom' as const, label: 'Custom (CSV)' },
+];
+
+const TITLES: Record<string, string> = {
+  lgp: 'LGP · Geometry',
+  material: 'LGP · Material',
+  'led-geometry': 'LED Array · Geometry',
+  'led-emission': 'LED Array · Emission',
+  reflector: 'Reflector',
+  shading: 'Shading Area',
+  detectors: 'Detectors',
+  detector: 'Detector',
+  solver: 'Solver',
+  analysis: 'Analysis · ROI & Sampling',
+};
+
+/**
+ * WO-R1-RC2 WP-02 §2.3 — the drawer shows the properties of the selected
+ * object only, with the advanced block collapsed by default.
+ */
+export function PropertyDrawer({ project, selection, update, onClose, onSelect, onMessage }: PropertyDrawerProps) {
+  const led = activeLed(project);
+  const reflector = activeReflector(project);
+  const lgp = project.geometry.lgp;
+  const mat = project.materials.lgp;
+  const detector: DetectorConfig | null =
+    selection.kind === 'detector'
+      ? project.detectors.find((d) => d.id === selection.detectorId) ?? null
+      : null;
+  const csvRef = useRef<HTMLInputElement>(null);
+  const dist = led.distribution;
+  const summary = summarizeDistribution(dist);
+
+  const editDetector = (fn: (d: DetectorConfig) => void) => {
+    if (!detector) return;
+    update((p) => {
+      const target = p.detectors.find((d) => d.id === detector.id);
+      if (target) fn(target);
+    });
+  };
+
+  const axisLabel = (d: DetectorConfig): { u: string; v: string; position: string } => {
+    switch (d.type) {
+      case 'yz-plane':
+      case 'entrance':
+        return { u: 'Y', v: 'Z', position: 'X' };
+      case 'xy-surface':
+        return { u: 'X', v: 'Y', position: 'Z' };
+      default:
+        return { u: 'X', v: 'Z', position: 'Y' };
+    }
+  };
+  const axis = detector ? axisLabel(detector) : { u: 'u', v: 'v', position: 'X' };
+
+  const classFilter: Set<string> | 'all' =
+    detector == null
+      ? 'all'
+      : detector.classificationFilter === 'all'
+        ? 'all'
+        : new Set(detector.classificationFilter);
+  const toggleClassification = (key: RayClassification) => {
+    editDetector((d) => {
+      const set =
+        d.classificationFilter === 'all'
+          ? new Set<string>(RAY_CLASSIFICATIONS)
+          : new Set<string>(d.classificationFilter);
+      if (set.has(key)) set.delete(key);
+      else set.add(key);
+      d.classificationFilter = set.size === RAY_CLASSIFICATIONS.length ? 'all' : [...set];
+    });
+  };
+  const sourceFilter: Set<number> =
+    detector == null ? new Set() : detector.sourceFilter === 'all' ? new Set() : new Set(detector.sourceFilter);
+  const toggleSource = (index: number) => {
+    editDetector((d) => {
+      const set =
+        d.sourceFilter === 'all'
+          ? new Set(Array.from({ length: led.count }, (_, i) => i))
+          : new Set<number>(d.sourceFilter);
+      if (set.has(index)) set.delete(index);
+      else set.add(index);
+      d.sourceFilter = set.size === led.count ? 'all' : [...set].sort((a, b) => a - b);
+    });
+  };
+
+  const body = (): JSX.Element => {
+    switch (selection.kind) {
+      case 'lgp':
+        return (
+          <>
+            <Section title="Geometry">
+              <Field label="Length" unit="mm" hint="입광면(X=0)에서 반대 단면까지의 길이입니다.">
+                <NumberInput
+                  value={lgp.length}
+                  min={1}
+                  max={2000}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.geometry.lgp.length = v))}
+                  testId="lgp-length"
+                />
+              </Field>
+              <Field label="Width" unit="mm" hint="LED 배열(Pitch) 방향의 폭입니다.">
+                <NumberInput
+                  value={lgp.width}
+                  min={1}
+                  max={2000}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.geometry.lgp.width = v))}
+                />
+              </Field>
+              <Field label="Thickness" unit="mm" hint="LGP 두께입니다. TIR 임계각과 누설 특성을 결정합니다.">
+                <NumberInput
+                  value={lgp.thickness}
+                  min={0.2}
+                  max={50}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.geometry.lgp.thickness = v))}
+                />
+              </Field>
+            </Section>
+            <Section title="Advanced" defaultOpen={false}>
+              <Field label="Tip angle" unit="deg" hint="측면 Tip 각도입니다 (R2 예정).">
+                <NumberInput value={0} min={0} max={10} digits={1} onChange={() => undefined} disabled />
+              </Field>
+            </Section>
+          </>
+        );
+      case 'material':
+        return (
+          <Section title="Material">
+            <SelectField
+              label="Material"
+              value={mat.id}
+              options={[
+                ...MATERIAL_PRESETS.map((m) => ({ value: m.id, label: m.name })),
+                { value: 'custom', label: 'User-defined' },
+              ]}
+              onChange={(id) =>
+                update((p) => {
+                  const preset = MATERIAL_PRESETS.find((m) => m.id === id);
+                  p.materials.lgp.id = id;
+                  if (preset) {
+                    p.materials.lgp.name = preset.name;
+                    p.materials.lgp.refractiveIndex = preset.refractiveIndex;
+                    p.materials.lgp.absorptionCoefficient = preset.absorptionCoefficient;
+                  }
+                })
+              }
+            />
+            <Field label="Refractive index n" hint="PMMA 1.49 기준 임계각은 약 42.16°입니다.">
+              <NumberInput
+                value={mat.refractiveIndex}
+                min={1}
+                max={3}
+                digits={3}
+                onChange={(v) => update((p) => void (p.materials.lgp.refractiveIndex = v))}
+                testId="refractive-index"
+              />
+            </Field>
+            <Field label="Absorption α" unit="1/mm" hint="Beer–Lambert 흡수 계수입니다.">
+              <NumberInput
+                value={mat.absorptionCoefficient}
+                min={0}
+                max={1}
+                digits={4}
+                onChange={(v) => update((p) => void (p.materials.lgp.absorptionCoefficient = v))}
+              />
+            </Field>
+            <div className="mini-note">
+              임계각 {((Math.asin(1 / mat.refractiveIndex) * 180) / Math.PI).toFixed(2)}° · n ={' '}
+              {mat.refractiveIndex.toFixed(3)}
+            </div>
+          </Section>
+        );
+      case 'led-geometry':
+        return (
+          <>
+            <Section title="Geometry">
+              <Field label="Count" hint="한 배열에 배치되는 LED 수입니다.">
+                <NumberInput
+                  value={led.count}
+                  min={1}
+                  max={64}
+                  digits={0}
+                  onChange={(v) => update((p) => void (p.lightSources[0].count = Math.round(v)))}
+                  testId="led-count"
+                />
+              </Field>
+              <Field label="Pitch" unit="mm" hint="LED 중심 간격(Y)입니다.">
+                <NumberInput
+                  value={led.pitch}
+                  min={0.1}
+                  max={200}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.lightSources[0].pitch = v))}
+                />
+              </Field>
+              <div className="field-grid">
+                <Field label="Emitting W" unit="mm">
+                  <NumberInput
+                    value={led.emittingWidth}
+                    min={0.05}
+                    max={50}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.lightSources[0].emittingWidth = v))}
+                  />
+                </Field>
+                <Field label="Emitting H" unit="mm">
+                  <NumberInput
+                    value={led.emittingHeight}
+                    min={0.05}
+                    max={50}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.lightSources[0].emittingHeight = v))}
+                  />
+                </Field>
+              </div>
+            </Section>
+            <Section title="Advanced" defaultOpen={false}>
+              <Field label="Air gap" unit="mm" hint="발광면과 입광면 사이의 공기 간격입니다.">
+                <NumberInput
+                  value={led.gap}
+                  min={0}
+                  max={20}
+                  digits={3}
+                  onChange={(v) => update((p) => void (p.lightSources[0].gap = v))}
+                />
+              </Field>
+              <div className="field-grid">
+                <Field label="Offset Y" unit="mm">
+                  <NumberInput
+                    value={led.offsetY}
+                    min={-500}
+                    max={500}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.lightSources[0].offsetY = v))}
+                  />
+                </Field>
+                <Field label="Offset Z" unit="mm">
+                  <NumberInput
+                    value={led.offsetZ}
+                    min={-20}
+                    max={20}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.lightSources[0].offsetZ = v))}
+                  />
+                </Field>
+              </div>
+              <div className="field-grid">
+                <Field label="Tilt H" unit="deg">
+                  <NumberInput
+                    value={led.horizontalTiltDeg}
+                    min={-45}
+                    max={45}
+                    digits={1}
+                    onChange={(v) => update((p) => void (p.lightSources[0].horizontalTiltDeg = v))}
+                  />
+                </Field>
+                <Field label="Tilt V" unit="deg">
+                  <NumberInput
+                    value={led.verticalTiltDeg}
+                    min={-45}
+                    max={45}
+                    digits={1}
+                    onChange={(v) => update((p) => void (p.lightSources[0].verticalTiltDeg = v))}
+                  />
+                </Field>
+              </div>
+            </Section>
+          </>
+        );
+      case 'led-emission':
+        return (
+          <>
+            <Section title="Emission">
+              <SelectField
+                label="Source type"
+                value={led.sourceType}
+                options={[
+                  { value: 'rectangular', label: 'Rectangular area' },
+                  { value: 'point', label: 'Point' },
+                ]}
+                onChange={(v) => update((p) => void (p.lightSources[0].sourceType = v))}
+              />
+              <Field label="Optical power / LED" unit="W" hint="총 입력 광속 = 개수 × 값입니다.">
+                <NumberInput
+                  value={led.powerPerLed}
+                  min={0}
+                  max={100}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.lightSources[0].powerPerLed = v))}
+                />
+              </Field>
+              <SelectField
+                label="Distribution model"
+                value={dist.kind}
+                options={KIND_OPTIONS}
+                onChange={(v) => update((p) => void (p.lightSources[0].distribution.kind = v))}
+                testId="distribution-kind"
+              />
+              {dist.kind !== 'uniform' && dist.kind !== 'custom' && (
+                <div className="field-grid">
+                  <Field label="Horizontal half-angle" unit="deg" hint="LED Pitch 축(θ) 반치각입니다.">
+                    <NumberInput
+                      value={dist.horizontalHalfAngleDeg ?? dist.halfIntensityAngleDeg}
+                      min={1}
+                      max={89}
+                      digits={1}
+                      onChange={(v) =>
+                        update((p) => {
+                          p.lightSources[0].distribution.horizontalHalfAngleDeg = v;
+                        })
+                      }
+                      testId="half-angle-h"
+                    />
+                  </Field>
+                  <Field label="Vertical half-angle" unit="deg" hint="두께 축(φ) 반치각입니다. H와 독립입니다.">
+                    <NumberInput
+                      value={dist.verticalHalfAngleDeg ?? dist.halfIntensityAngleDeg}
+                      min={1}
+                      max={89}
+                      digits={1}
+                      onChange={(v) =>
+                        update((p) => {
+                          p.lightSources[0].distribution.verticalHalfAngleDeg = v;
+                        })
+                      }
+                      testId="half-angle-v"
+                    />
+                  </Field>
+                </div>
+              )}
+              <div className="field-grid">
+                <Field label="H cut-off" unit="deg" hint="수평 차단각입니다. 90°는 차단 없음입니다.">
+                  <NumberInput
+                    value={dist.horizontalCutoffDeg ?? dist.cutoffAngleDeg}
+                    min={1}
+                    max={90}
+                    digits={1}
+                    onChange={(v) => update((p) => void (p.lightSources[0].distribution.horizontalCutoffDeg = v))}
+                  />
+                </Field>
+                <Field label="V cut-off" unit="deg" hint="수직 차단각입니다.">
+                  <NumberInput
+                    value={dist.verticalCutoffDeg ?? dist.cutoffAngleDeg}
+                    min={1}
+                    max={90}
+                    digits={1}
+                    onChange={(v) => update((p) => void (p.lightSources[0].distribution.verticalCutoffDeg = v))}
+                  />
+                </Field>
+              </div>
+              <div className="mini-note">
+                비대칭 배광은 3D 입체각 기준으로 정규화됩니다. 총 입력 광속은 배광과 무관하게{' '}
+                {(led.powerPerLed * led.count).toFixed(2)} W입니다.
+              </div>
+            </Section>
+            <Section title="Custom distribution (CSV)" defaultOpen={false}>
+              <div className="export-row">
+                <button type="button" className="btn tiny" onClick={() => csvRef.current?.click()}>
+                  CSV 불러오기
+                </button>
+                <span className="mini-note">
+                  {dist.kind === 'custom'
+                    ? `${dist.custom.length} rows · peak ${summary.normalizedPeak.toExponential(2)} W/sr`
+                    : 'Custom 모델 선택 시 적용됩니다.'}
+                </span>
+              </div>
+              <input
+                ref={csvRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden-file"
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  try {
+                    const parsed = parseDistributionCsv(await file.text());
+                    if (parsed.samples.length === 0) {
+                      onMessage(parsed.validation.errors[0] ?? 'CSV에 유효한 행이 없습니다.');
+                      return;
+                    }
+                    update((p) => {
+                      p.lightSources[0].distribution.kind = 'custom';
+                      p.lightSources[0].distribution.custom = parsed.samples;
+                      p.lightSources[0].distribution.customName = file.name;
+                    });
+                    onMessage(
+                      `${file.name} · ${parsed.samples.length} rows${parsed.validation.warnings.length ? ` · 경고 ${parsed.validation.warnings.length}건` : ''}`,
+                    );
+                  } catch (err) {
+                    onMessage((err as Error).message);
+                  }
+                  e.target.value = '';
+                }}
+              />
+            </Section>
+          </>
+        );
+      case 'reflector':
+        return (
+          <>
+            <Section title="Reflector">
+              <Toggle
+                label="Enable reflector"
+                checked={reflector.enabled}
+                onChange={(v) => update((p) => void (p.reflectors[0].enabled = v))}
+              />
+              <div className="field-grid">
+                <Field label="Length" unit="mm">
+                  <NumberInput
+                    value={reflector.length}
+                    min={1}
+                    max={2000}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.reflectors[0].length = v))}
+                  />
+                </Field>
+                <Field label="Width" unit="mm">
+                  <NumberInput
+                    value={reflector.width}
+                    min={1}
+                    max={2000}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.reflectors[0].width = v))}
+                  />
+                </Field>
+              </div>
+              <RangeField
+                label="Reflectance"
+                unit="%"
+                min={0}
+                max={100}
+                step={0.5}
+                digits={1}
+                value={reflector.reflectance * 100}
+                onChange={(v) => update((p) => void (p.reflectors[0].reflectance = v / 100))}
+              />
+            </Section>
+            <Section title="Advanced" defaultOpen={false}>
+              <Field label="Air gap" unit="mm">
+                <NumberInput
+                  value={reflector.airGap}
+                  min={0}
+                  max={10}
+                  digits={3}
+                  onChange={(v) => update((p) => void (p.reflectors[0].airGap = v))}
+                />
+              </Field>
+              <Field label="Extension" unit="mm" hint="LED 방향(−X)으로 연장한 길이입니다.">
+                <NumberInput
+                  value={reflector.extension}
+                  min={0}
+                  max={100}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.reflectors[0].extension = v))}
+                />
+              </Field>
+              <RangeField
+                label="Specular ratio"
+                unit="%"
+                min={0}
+                max={100}
+                step={1}
+                digits={0}
+                value={reflector.specularRatio * 100}
+                onChange={(v) => update((p) => void (p.reflectors[0].specularRatio = v / 100))}
+              />
+            </Section>
+          </>
+        );
+      case 'shading':
+        return (
+          <>
+            <Section title="Shading Area">
+              <Field label="Shading length" unit="mm" hint="입광면에서 차폐·광혼합 영역까지의 길이입니다.">
+                <NumberInput
+                  value={project.shading.length}
+                  min={0}
+                  max={lgp.length}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.shading.length = v))}
+                  testId="shading-length"
+                />
+              </Field>
+              <Segmented
+                value={project.shading.mode}
+                ariaLabel="차폐 경계 모델"
+                options={[
+                  { value: 'reference' as const, label: 'Reference' },
+                  { value: 'absorbing' as const, label: 'Absorbing' },
+                  { value: 'reflecting' as const, label: 'Reflecting' },
+                ]}
+                onChange={(v) =>
+                  update((p) => {
+                    p.shading.mode = v;
+                    if (v === 'reflecting' && p.shading.reflectance == null) p.shading.reflectance = 0.9;
+                  })
+                }
+              />
+              {project.shading.mode === 'absorbing' && (
+                <RangeField
+                  label="Absorptance"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  digits={2}
+                  value={project.shading.absorptance}
+                  onChange={(v) => update((p) => void (p.shading.absorptance = v))}
+                  hint="불투명 경계: A만큼 흡수, (1−A)는 내부로 반사, 투과는 0입니다."
+                />
+              )}
+              {project.shading.mode === 'reflecting' && (
+                <RangeField
+                  label="Reflectance"
+                  min={0}
+                  max={1}
+                  step={0.01}
+                  digits={2}
+                  value={project.shading.reflectance ?? 0.9}
+                  onChange={(v) => update((p) => void (p.shading.reflectance = v))}
+                  hint="불투명 경계: R만큼 반사, (1−R)은 흡수, 투과는 0입니다."
+                />
+              )}
+              <div className="mini-note">
+                Reference는 평가 영역만 표시하고 광선에 영향을 주지 않습니다. 불투명 경계는 잔여 광량을
+                임의 투과시키지 않으며 A + R = 1로 에너지를 보존합니다.
+              </div>
+            </Section>
+          </>
+        );
+      case 'detectors':
+        return (
+          <Section title="Detectors">
+            <div className="mini-note">
+              비침투 관측면입니다. Detector는 광선 경로와 에너지 수지에 영향을 주지 않습니다.
+            </div>
+            {project.detectors.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                className="link-row"
+                onClick={() => onSelect({ kind: 'detector', detectorId: d.id })}
+              >
+                <span>{d.name}</span>
+                <em>
+                  {d.type} · {d.enabled ? 'on' : 'off'}
+                  {d.primary ? ' · primary' : ''}
+                </em>
+              </button>
+            ))}
+          </Section>
+        );
+      case 'detector':
+        if (!detector) return <div className="empty-note">Detector를 선택하세요.</div>;
+        return (
+          <>
+            <Section title="Observation">
+              <div className="toggle-grid">
+                <Toggle
+                  label="Enabled"
+                  checked={detector.enabled}
+                  onChange={(v) => editDetector((d) => void (d.enabled = v))}
+                />
+                <Toggle
+                  label="Primary"
+                  checked={detector.primary}
+                  onChange={(v) =>
+                    update((p) => {
+                      for (const d of p.detectors) d.primary = d.id === detector.id ? v : false;
+                    })
+                  }
+                  hint="KPI 요약은 Primary Detector를 기준으로 계산됩니다."
+                />
+                <Toggle
+                  label="Auto position"
+                  checked={detector.autoPosition}
+                  onChange={(v) => editDetector((d) => void (d.autoPosition = v))}
+                />
+              </div>
+              <div className="field-grid">
+                <Field
+                  label="Position"
+                  unit={`${axis.position} mm`}
+                  hint="값을 수정하면 Auto position이 해제됩니다. 위치 변경 시 재해석이 필요합니다."
+                >
+                  <NumberInput
+                    value={detector.position}
+                    min={-1000}
+                    max={1000}
+                    digits={3}
+                    onChange={(v) =>
+                      editDetector((d) => {
+                        d.position = v;
+                        d.autoPosition = false;
+                      })
+                    }
+                    testId="detector-position"
+                  />
+                </Field>
+                <Field label="Grid" hint="u × v 누적 분해능 (2…256).">
+                  <div className="inline-pair">
+                    <NumberInput
+                      value={detector.grid.nu}
+                      min={2}
+                      max={256}
+                      digits={0}
+                      onChange={(v) => editDetector((d) => void (d.grid.nu = Math.round(v)))}
+                      ariaLabel="grid nu"
+                    />
+                    <NumberInput
+                      value={detector.grid.nv}
+                      min={2}
+                      max={256}
+                      digits={0}
+                      onChange={(v) => editDetector((d) => void (d.grid.nv = Math.round(v)))}
+                      ariaLabel="grid nv"
+                    />
+                  </div>
+                </Field>
+              </div>
+              <div className="field-grid">
+                <Field label={`Area ${axis.u}`} unit="mm">
+                  <NumberInput
+                    value={detector.area.u}
+                    min={0.01}
+                    max={2000}
+                    digits={2}
+                    onChange={(v) => editDetector((d) => void (d.area.u = v))}
+                  />
+                </Field>
+                <Field label={`Area ${axis.v}`} unit="mm">
+                  <NumberInput
+                    value={detector.area.v}
+                    min={0.01}
+                    max={2000}
+                    digits={2}
+                    onChange={(v) => editDetector((d) => void (d.area.v = v))}
+                  />
+                </Field>
+              </div>
+              <SelectField
+                label="Crossing direction"
+                value={detector.crossings}
+                options={[
+                  { value: 'net', label: 'Net (forward − backward)' },
+                  { value: 'forward', label: 'Forward only' },
+                  { value: 'backward', label: 'Backward only' },
+                ]}
+                onChange={(v) => editDetector((d) => void (d.crossings = v))}
+                hint="이 Detector만의 방향 필터입니다. 누적된 forward/backward에서 재계산됩니다."
+              />
+              <div className="mini-note">
+                Detector 위치를 바꾸면 기존 결과는 Stale이 되며 재해석이 필요합니다.
+              </div>
+            </Section>
+            <Section title="Filters" defaultOpen={false}>
+              <div className="filter-block">
+                <div className="filter-head">
+                  <span className="field-label">Ray classification</span>
+                  <button
+                    type="button"
+                    className="ghost-btn tiny"
+                    onClick={() => editDetector((d) => void (d.classificationFilter = 'all'))}
+                  >
+                    All
+                  </button>
+                </div>
+                <div className="chip-row">
+                  {RAY_CLASSIFICATIONS.map((key) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className={`chip ${classFilter === 'all' || classFilter.has(key) ? 'on' : ''}`}
+                      onClick={() => toggleClassification(key)}
+                      title="최종 광선 분류 기준 필터입니다."
+                    >
+                      {RAY_CLASSIFICATION_LABEL[key]}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="filter-block">
+                <div className="filter-head">
+                  <span className="field-label">Source ID</span>
+                  <button
+                    type="button"
+                    className="ghost-btn tiny"
+                    onClick={() => editDetector((d) => void (d.sourceFilter = 'all'))}
+                  >
+                    All LEDs
+                  </button>
+                </div>
+                <div className="chip-row">
+                  {Array.from({ length: led.count }, (_, i) => (
+                    <button
+                      key={i}
+                      type="button"
+                      className={`chip ${sourceFilter.size === 0 || sourceFilter.has(i) ? 'on' : ''}`}
+                      onClick={() => toggleSource(i)}
+                    >
+                      LED {i + 1}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mini-note">
+                필터는 Detector별로 독립 적용됩니다. 필터 변경 후에는 현재 결과가 Stale로 표시되므로
+                재해석하세요.
+              </div>
+            </Section>
+            <Section title="Color scale" defaultOpen={false}>
+              <Toggle
+                label="Fixed range"
+                checked={detector.colorRange != null}
+                onChange={(v) =>
+                  editDetector((d) => {
+                    d.colorRange = v ? { min: 0, max: d.colorRange?.max ?? 1e-4 } : null;
+                  })
+                }
+              />
+              {detector.colorRange && (
+                <div className="field-grid">
+                  <Field label="Min" unit="W/mm²">
+                    <NumberInput
+                      value={detector.colorRange.min}
+                      min={0}
+                      max={1e6}
+                      digits={6}
+                      onChange={(v) =>
+                        editDetector((d) => {
+                          if (d.colorRange) d.colorRange.min = v;
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Max" unit="W/mm²">
+                    <NumberInput
+                      value={detector.colorRange.max}
+                      min={0}
+                      max={1e6}
+                      digits={6}
+                      onChange={(v) =>
+                        editDetector((d) => {
+                          if (d.colorRange) d.colorRange.max = v;
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
+              )}
+            </Section>
+          </>
+        );
+      case 'analysis':
+        return (
+          <>
+            <Section title="Evaluation ROI">
+              <div className="field-grid">
+                <Field label="ROI start" unit="mm">
+                  <NumberInput
+                    value={project.analysis.roiStartX}
+                    min={0}
+                    max={lgp.length}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.analysis.roiStartX = v))}
+                  />
+                </Field>
+                <Field label="ROI end" unit="mm">
+                  <NumberInput
+                    value={project.analysis.roiEndX}
+                    min={0}
+                    max={lgp.length}
+                    digits={2}
+                    onChange={(v) => update((p) => void (p.analysis.roiEndX = v))}
+                  />
+                </Field>
+              </div>
+              <RangeField
+                label="Uniformity threshold"
+                min={0}
+                max={1}
+                step={0.01}
+                digits={2}
+                value={project.analysis.uniformityThreshold}
+                onChange={(v) => update((p) => void (p.analysis.uniformityThreshold = v))}
+                hint="Mixing Distance 판정에 사용하는 min/max 임계값입니다."
+                testId="uniformity-threshold"
+              />
+              <div className="field-grid">
+                <Field label="Consecutive" unit="stations">
+                  <NumberInput
+                    value={project.analysis.mixingConsecutive}
+                    min={1}
+                    max={20}
+                    digits={0}
+                    onChange={(v) => update((p) => void (p.analysis.mixingConsecutive = Math.round(v)))}
+                  />
+                </Field>
+                <Field label="X stations">
+                  <NumberInput
+                    value={project.analysis.xScanStations}
+                    min={4}
+                    max={200}
+                    digits={0}
+                    onChange={(v) => update((p) => void (p.analysis.xScanStations = Math.round(v)))}
+                  />
+                </Field>
+              </div>
+            </Section>
+            <Section title="Sampling confidence" defaultOpen={false}>
+              <div className="field-grid">
+                <Field label="Min effective samples" hint="(Σw)²/Σw² 기준입니다.">
+                  <NumberInput
+                    value={confidenceThresholds(project).minEffectiveSamples}
+                    min={0}
+                    max={10000}
+                    digits={0}
+                    onChange={(v) =>
+                      update((p) => {
+                        p.analysis.confidence = { ...confidenceThresholds(p), minEffectiveSamples: Math.round(v) };
+                      })
+                    }
+                  />
+                </Field>
+                <Field label="Max zero-hit ratio">
+                  <NumberInput
+                    value={confidenceThresholds(project).maxZeroHitRatio}
+                    min={0}
+                    max={1}
+                    digits={2}
+                    onChange={(v) =>
+                      update((p) => {
+                        p.analysis.confidence = { ...confidenceThresholds(p), maxZeroHitRatio: v };
+                      })
+                    }
+                  />
+                </Field>
+              </div>
+              <Field label="Max relative noise">
+                <NumberInput
+                  value={confidenceThresholds(project).maxRelNoise}
+                  min={0}
+                  max={1}
+                  digits={2}
+                  onChange={(v) =>
+                    update((p) => {
+                      p.analysis.confidence = { ...confidenceThresholds(p), maxRelNoise: v };
+                    })
+                  }
+                />
+              </Field>
+              <div className="mini-note">
+                Zero-power Bin은 평가에서 제외하지 않습니다. Sampling 부족은 별도 Confidence로만 표시되며
+                Mixing Distance 확정 PASS와 Sweep Best Case 선정에서 제외됩니다.
+              </div>
+            </Section>
+          </>
+        );
+      case 'solver':
+      default:
+        return (
+          <>
+            <Section title="Solver">
+              <div className="preset-row">
+                {RAY_PRESETS.map((p) => (
+                  <button
+                    key={p.value}
+                    type="button"
+                    className={`preset ${project.simulation.rayCount === p.value ? 'active' : ''}`}
+                    onClick={() => update((d) => void (d.simulation.rayCount = p.value))}
+                    title={`${p.value.toLocaleString()} rays`}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <Field label="Ray count" hint="연산 광선 수입니다. 렌더링 광선은 별도로 제한됩니다.">
+                <NumberInput
+                  value={project.simulation.rayCount}
+                  min={1}
+                  max={1000000}
+                  digits={0}
+                  onChange={(v) => update((p) => void (p.simulation.rayCount = Math.round(v)))}
+                  testId="ray-count"
+                />
+              </Field>
+              <Field label="Random seed" hint="동일 Seed와 입력에서 항상 같은 결과를 재현합니다.">
+                <NumberInput
+                  value={project.simulation.randomSeed}
+                  min={0}
+                  max={2147483647}
+                  digits={0}
+                  onChange={(v) => update((p) => void (p.simulation.randomSeed = Math.round(v)))}
+                />
+              </Field>
+              <Toggle
+                label="Bulk absorption (Beer–Lambert)"
+                checked={project.simulation.bulkAbsorption}
+                onChange={(v) => update((p) => void (p.simulation.bulkAbsorption = v))}
+              />
+            </Section>
+            <Section title="Advanced" defaultOpen={false}>
+              <Field label="Max bounces">
+                <NumberInput
+                  value={project.simulation.maxBounces}
+                  min={1}
+                  max={2048}
+                  digits={0}
+                  onChange={(v) => update((p) => void (p.simulation.maxBounces = Math.round(v)))}
+                />
+              </Field>
+              <Field label="Min power fraction">
+                <NumberInput
+                  value={project.simulation.minPowerFraction}
+                  min={1e-12}
+                  max={1}
+                  digits={9}
+                  onChange={(v) => update((p) => void (p.simulation.minPowerFraction = v))}
+                />
+              </Field>
+            </Section>
+          </>
+        );
+    }
+  };
+
+  return (
+    <aside className="drawer" data-testid="property-drawer" aria-label="Property drawer">
+      <div className="drawer-head">
+        <div>
+          <span className="drawer-kicker">Properties</span>
+          <strong>{TITLES[selection.kind] ?? 'Properties'}</strong>
+        </div>
+        <button type="button" className="ghost-btn" onClick={onClose} title="선택 해제 (Esc)">
+          ✕
+        </button>
+      </div>
+      <div className="drawer-body">{body()}</div>
+    </aside>
+  );
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ThemeName, ViewSettings } from '../state/types';
+import { WORKSPACES } from '../state/types';
+import type { ThemeName, WorkspaceId } from '../state/types';
 
 interface MenuItem {
   label: string;
@@ -7,6 +8,7 @@ interface MenuItem {
   onSelect: () => void;
   disabled?: boolean;
   separator?: boolean;
+  checked?: boolean;
 }
 
 function Menu({
@@ -63,7 +65,10 @@ function Menu({
                   setOpen(false);
                 }}
               >
-                <span>{item.label}</span>
+                <span>
+                  {item.checked ? '✓ ' : ''}
+                  {item.label}
+                </span>
                 {item.shortcut && <span className="menu-key">{item.shortcut}</span>}
               </button>
             ),
@@ -74,13 +79,15 @@ function Menu({
   );
 }
 
-interface HeaderProps {
+export interface ToolbarProps {
   theme: ThemeName;
   onToggleTheme: () => void;
   onAbout: () => void;
-  view: ViewSettings;
-  setView: (patch: Partial<ViewSettings>) => void;
+  workspace: WorkspaceId;
+  setWorkspace: (id: WorkspaceId) => void;
   running: boolean;
+  progress: { done: number; total: number } | null;
+  runLabel: string;
   onRun: () => void;
   onCancel: () => void;
   onResetProject: () => void;
@@ -94,15 +101,25 @@ interface HeaderProps {
   onRestoreLocal: () => void;
   onRestoreAutosave: () => void;
   projectName: string;
+  stale: boolean;
 }
 
-export function Header({
+/**
+ * WO-R1-RC2 WP-01 §1.2 — one global toolbar.
+ *
+ * LUMINÉA   Project | Design · Trace · Analysis · Sweep   Run | Export | Theme
+ * View controls live inside the 3D viewport; About and the engine version live
+ * in the product menu.
+ */
+export function Toolbar({
   theme,
   onToggleTheme,
   onAbout,
-  view,
-  setView,
+  workspace,
+  setWorkspace,
   running,
+  progress,
+  runLabel,
   onRun,
   onCancel,
   onResetProject,
@@ -116,7 +133,8 @@ export function Header({
   onRestoreLocal,
   onRestoreAutosave,
   projectName,
-}: HeaderProps) {
+  stale,
+}: ToolbarProps) {
   const fileRef = useRef<HTMLInputElement>(null);
 
   return (
@@ -132,54 +150,46 @@ export function Header({
         </div>
       </div>
 
-      <nav className="menus" aria-label="주요 메뉴">
+      <nav className="workspace-tabs" aria-label="Workspace" data-testid="workspace-tabs">
+        {WORKSPACES.map((w) => (
+          <button
+            key={w.id}
+            type="button"
+            className={`ws-tab ${workspace === w.id ? 'active' : ''}`}
+            aria-current={workspace === w.id ? 'page' : undefined}
+            title={w.hint}
+            data-testid={`tab-${w.id}`}
+            onClick={() => setWorkspace(w.id)}
+          >
+            {w.label}
+          </button>
+        ))}
+      </nav>
+
+      <div className="topbar-right">
+        <span className={`project-chip ${stale ? 'is-stale' : ''}`} title="현재 프로젝트">
+          {projectName}
+          {stale && <em>STALE</em>}
+        </span>
+
         <Menu
-          label="프로젝트"
+          label="Project"
           testId="menu-project"
           items={[
             { label: '기본 데모 프로젝트로 초기화', onSelect: onResetProject },
             { label: '프로젝트 JSON 불러오기…', onSelect: () => fileRef.current?.click() },
             { label: '프로젝트 JSON 저장', onSelect: onExportProject },
-            { label: '', onSelect: () => undefined, separator: true },
+            { label: '', separator: true, onSelect: () => undefined },
             { label: '로컬에 저장 (브라우저)', onSelect: onSaveLocal },
             { label: '최근 로컬 저장본 복원', onSelect: onRestoreLocal },
             { label: '자동 저장본 복원', onSelect: onRestoreAutosave },
+            { label: '', separator: true, onSelect: () => undefined },
+            { label: 'About LUMINÉA', onSelect: onAbout },
           ]}
         />
+
         <Menu
-          label="보기"
-          testId="menu-view"
-          items={[
-            {
-              label: `${view.projection === 'perspective' ? '● ' : ''}Perspective`,
-              onSelect: () => setView({ projection: 'perspective' }),
-            },
-            {
-              label: `${view.projection === 'orthographic' ? '● ' : ''}Orthographic`,
-              onSelect: () => setView({ projection: 'orthographic' }),
-            },
-            { label: '', onSelect: () => undefined, separator: true },
-            { label: 'Isometric', shortcut: '0', onSelect: () => setView({ preset: 'iso' }) },
-            { label: 'Top (XY)', shortcut: '1', onSelect: () => setView({ preset: 'top' }) },
-            { label: 'Side (XZ)', shortcut: '2', onSelect: () => setView({ preset: 'side' }) },
-            { label: 'Front (YZ)', shortcut: '3', onSelect: () => setView({ preset: 'front' }) },
-            { label: '', onSelect: () => undefined, separator: true },
-            { label: `${view.showGrid ? '✓ ' : ''}Grid`, onSelect: () => setView({ showGrid: !view.showGrid }) },
-            { label: `${view.showAxes ? '✓ ' : ''}Axes`, onSelect: () => setView({ showAxes: !view.showAxes }) },
-            { label: `${view.showLabels ? '✓ ' : ''}Labels`, onSelect: () => setView({ showLabels: !view.showLabels }) },
-            { label: `${view.showRays ? '✓ ' : ''}Rays`, onSelect: () => setView({ showRays: !view.showRays }) },
-          ]}
-        />
-        <Menu
-          label="실행"
-          testId="menu-run"
-          items={[
-            { label: '배광 분포 시뮬레이션 실행', shortcut: 'R', onSelect: onRun },
-            { label: '시뮬레이션 취소', onSelect: onCancel, disabled: !running },
-          ]}
-        />
-        <Menu
-          label="내보내기"
+          label="Export"
           testId="menu-export"
           items={[
             { label: '3D Viewport PNG', onSelect: onExportPng },
@@ -188,16 +198,31 @@ export function Header({
             { label: 'LED Distribution CSV', onSelect: onExportDistribution },
           ]}
         />
-      </nav>
 
-      <div className="topbar-right">
-        <span className="project-chip" title="현재 프로젝트">
-          {projectName}
-        </span>
-        <span className="static-chip" title="정적 배포 · 외부 API 호출 없음">
-          <span className="dot" />
-          Static · 오프라인
-        </span>
+        <div className="run-control">
+          {running ? (
+            <button type="button" className="run-btn cancel" onClick={onCancel} data-testid="cancel-button">
+              <span className="run-icon" aria-hidden>
+                ■
+              </span>
+              Cancel
+              {progress && (
+                <span className="run-progress">
+                  {Math.round((progress.done / Math.max(1, progress.total)) * 100)}%
+                </span>
+              )}
+            </button>
+          ) : (
+            <button type="button" className="run-btn" onClick={onRun} data-testid="run-button">
+              <span className="run-icon" aria-hidden>
+                ▶
+              </span>
+              Run
+              <span className="run-label">{runLabel}</span>
+            </button>
+          )}
+        </div>
+
         <button
           type="button"
           className="theme-toggle"
@@ -209,9 +234,7 @@ export function Header({
           <span className={`theme-knob ${theme}`} />
           <span className="theme-label">{theme === 'light' ? 'Light' : 'Dark'}</span>
         </button>
-        <button type="button" className="about-btn" onClick={onAbout} data-testid="about-button">
-          About
-        </button>
+
         <input
           ref={fileRef}
           type="file"

@@ -477,6 +477,9 @@ export function SweepPanel({
             <span className="mini-note">
               {result.cases.length} cases · {Math.round(result.elapsedMs).toLocaleString()} ms ·{' '}
               {Math.round(result.throughput).toLocaleString()} rays/s{result.cancelled ? ' · 취소됨' : ''}
+              {result.excluded && result.excluded.length > 0
+                ? ` · 유효성 미확보 ${result.excluded.length}건 (Ranking 제외)`
+                : ''}
             </span>
           )}
         </div>
@@ -497,7 +500,11 @@ export function SweepPanel({
               </div>
               <div>
                 <span>U</span>
-                <strong>{(best.kpi.uniformity?.uniformity ?? 0).toFixed(3)}</strong>
+                <strong>
+                  {best.kpi.uniformity?.uniformity == null
+                    ? '—'
+                    : best.kpi.uniformity.uniformity.toFixed(3)}
+                </strong>
               </div>
               <div>
                 <span>Guided</span>
@@ -533,6 +540,7 @@ export function SweepPanel({
                 <th>Case</th>
                 <th>η</th>
                 <th>U</th>
+                <th>Confidence</th>
                 <th>CV</th>
                 <th>Guided W</th>
                 <th>Mixing mm</th>
@@ -552,10 +560,19 @@ export function SweepPanel({
                         onClick={() => setSelectedCase(c.index)}
                         data-testid={`sweep-row-${c.index}`}
                       >
-                        <td>{c.rank}</td>
+                        <td>{c.rank > 0 ? c.rank : '—'}</td>
                         <td title={c.label}>{c.label}</td>
                         <td>{(c.kpi.couplingEfficiency * 100).toFixed(2)} %</td>
-                        <td>{(c.kpi.uniformity?.uniformity ?? 0).toFixed(3)}</td>
+                        <td>{c.kpi.uniformity?.uniformity == null ? '—' : c.kpi.uniformity.uniformity.toFixed(3)}</td>
+                        <td>
+                          {c.validity === 'valid' ? (
+                            <span className="badge ok">{c.kpi.uniformity?.confidence.level ?? 'valid'}</span>
+                          ) : (
+                            <span className="badge warn" title={c.validityNote}>
+                              {c.validity === 'invalid' ? 'INVALID' : 'LOW SAMPLE'}
+                            </span>
+                          )}
+                        </td>
                         <td>{(c.kpi.uniformity?.cv ?? 0).toFixed(3)}</td>
                         <td>{c.kpi.guidedPower.toFixed(3)}</td>
                         <td>{c.kpi.mixing.distanceMm == null ? '—' : c.kpi.mixing.distanceMm.toFixed(2)}</td>
@@ -564,7 +581,7 @@ export function SweepPanel({
                     ))
                 : (
                   <tr>
-                    <td colSpan={8} className="empty-note">
+                    <td colSpan={9} className="empty-note">
                       Sweep을 실행하면 Case Ranking이 표시됩니다.
                     </td>
                   </tr>
