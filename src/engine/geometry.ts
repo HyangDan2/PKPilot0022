@@ -1,0 +1,304 @@
+import { NUMERIC, SURFACE_ID, SURFACE_LABEL } from './constants';
+import type { ProjectFile } from './project';
+import { activeLed, activeReflector, activeShading } from './project';
+import type { Vec3 } from './types';
+import { vec3 } from './vec3';
+
+export interface SurfaceDef {
+  id: number;
+  label: string;
+  kind: 'lgp' | 'reflector' | 'shading';
+  /** A point on the plane. */
+  origin: Vec3;
+  /** Outward normal (unit). */
+  normal: Vec3;
+  /** In-plane axis u (unit). */
+  uAxis: Vec3;
+  vAxis: Vec3;
+  uMin: number;
+  uMax: number;
+  vMin: number;
+  vMax: number;
+}
+
+export interface BoxBounds {
+  min: Vec3;
+  max: Vec3;
+  center: Vec3;
+}
+
+export interface Scene {
+  lgp: BoxBounds;
+  surfaces: SurfaceDef[];
+  reflector: { z: number; xMin: number; xMax: number; yMin: number; yMax: number } | null;
+  shading: { xMin: number; xMax: number; z: number; yMin: number; yMax: number } | null;
+  /** Effective top-face start along X (shading masks the top face in physical mode). */
+  topFaceStartX: number;
+  bounds: { min: Vec3; max: Vec3; center: Vec3; radius: number };
+}
+
+export interface Hit {
+  t: number;
+  surface: SurfaceDef;
+  point: Vec3;
+}
+
+/**
+ * Build the optical scene from the project model. The 3D viewport consumes the
+ * very same Scene, so the rendered geometry and the physics geometry cannot
+ * diverge.
+ */
+export function buildScene(project: ProjectFile): Scene {
+  const { length: L, width: W, thickness: T } = project.geometry.lgp;
+  const hw = W / 2;
+  const ht = T / 2;
+  const surf: SurfaceDef[] = [];
+
+  // 1 — entrance face X = 0 (outward normal -X)
+  surf.push({
+    id: SURFACE_ID.LGP_ENTRANCE,
+    label: SURFACE_LABEL[SURFACE_ID.LGP_ENTRANCE],
+    kind: 'lgp',
+    origin: vec3(0, 0, 0),
+    normal: vec3(-1, 0, 0),
+    uAxis: vec3(0, 1, 0),
+    vAxis: vec3(0, 0, 1),
+    uMin: -hw,
+    uMax: hw,
+    vMin: -ht,
+    vMax: ht,
+  });
+
+  // 2 — exit end X = L (outward normal +X)
+  surf.push({
+    id: SURFACE_ID.LGP_EXIT,
+    label: SURFACE_LABEL[SURFACE_ID.LGP_EXIT],
+    kind: 'lgp',
+    origin: vec3(L, 0, 0),
+    normal: vec3(1, 0, 0),
+    uAxis: vec3(0, 1, 0),
+    vAxis: vec3(0, 0, 1),
+    uMin: -hw,
+    uMax: hw,
+    vMin: -ht,
+    vMax: ht,
+  });
+
+  // 3 — top face Z = +T/2 (outward normal +Z); masked by a physical shading
+  // boundary (absorbing / reflecting). "reference" leaves the top face intact.
+  const shadingConfig = activeShading(project);
+  const physicalShading = shadingConfig.mode !== 'reference' && shadingConfig.length > 0;
+  const topStart = physicalShading ? Math.min(shadingConfig.length, L) : 0;
+  surf.push({
+    id: SURFACE_ID.LGP_TOP,
+    label: SURFACE_LABEL[SURFACE_ID.LGP_TOP],
+    kind: 'lgp',
+    origin: vec3(0, 0, ht),
+    normal: vec3(0, 0, 1),
+    uAxis: vec3(1, 0, 0),
+    vAxis: vec3(0, 1, 0),
+    uMin: topStart,
+    uMax: L,
+    vMin: -hw,
+    vMax: hw,
+  });
+
+  // 4 — bottom face Z = -T/2 (outward normal -Z)
+  surf.push({
+    id: SURFACE_ID.LGP_BOTTOM,
+    label: SURFACE_LABEL[SURFACE_ID.LGP_BOTTOM],
+    kind: 'lgp',
+    origin: vec3(0, 0, -ht),
+    normal: vec3(0, 0, -1),
+    uAxis: vec3(1, 0, 0),
+    vAxis: vec3(0, 1, 0),
+    uMin: 0,
+    uMax: L,
+    vMin: -hw,
+    vMax: hw,
+  });
+
+  // 5 — side +Y (outward normal +Y)
+  surf.push({
+    id: SURFACE_ID.LGP_SIDE_POS_Y,
+    label: SURFACE_LABEL[SURFACE_ID.LGP_SIDE_POS_Y],
+    kind: 'lgp',
+    origin: vec3(0, hw, 0),
+    normal: vec3(0, 1, 0),
+    uAxis: vec3(1, 0, 0),
+    vAxis: vec3(0, 0, 1),
+    uMin: 0,
+    uMax: L,
+    vMin: -ht,
+    vMax: ht,
+  });
+
+  // 6 — side -Y (outward normal -Y)
+  surf.push({
+    id: SURFACE_ID.LGP_SIDE_NEG_Y,
+    label: SURFACE_LABEL[SURFACE_ID.LGP_SIDE_NEG_Y],
+    kind: 'lgp',
+    origin: vec3(0, -hw, 0),
+    normal: vec3(0, -1, 0),
+    uAxis: vec3(1, 0, 0),
+    vAxis: vec3(0, 0, 1),
+    uMin: 0,
+    uMax: L,
+    vMin: -ht,
+    vMax: ht,
+  });
+
+  // 7 — reflector plane below the LGP
+  const reflConfig = activeReflector(project);
+  let reflector: Scene['reflector'] = null;
+  if (reflConfig.enabled && reflConfig.reflectance > 0) {
+    const gap = Math.max(reflConfig.airGap, 1e-5);
+    const z = -ht - gap;
+    const xMin = -reflConfig.extension;
+    const xMax = -reflConfig.extension + reflConfig.length;
+    const yMax = reflConfig.width / 2;
+    reflector = { z, xMin, xMax, yMin: -yMax, yMax };
+    surf.push({
+      id: SURFACE_ID.REFLECTOR,
+      label: SURFACE_LABEL[SURFACE_ID.REFLECTOR],
+      kind: 'reflector',
+      origin: vec3(0, 0, z),
+      normal: vec3(0, 0, 1),
+      uAxis: vec3(1, 0, 0),
+      vAxis: vec3(0, 1, 0),
+      uMin: xMin,
+      uMax: xMax,
+      vMin: -yMax,
+      vMax: yMax,
+    });
+  }
+
+  // 8 — physical shading boundary over the top face, X in [0, Ls]
+  let shading: Scene['shading'] = null;
+  if (physicalShading) {
+    const xMax = Math.min(shadingConfig.length, L);
+    shading = { xMin: 0, xMax, z: ht, yMin: -hw, yMax: hw };
+    surf.push({
+      id: SURFACE_ID.SHADING_ABSORBER,
+      label: SURFACE_LABEL[SURFACE_ID.SHADING_ABSORBER],
+      kind: 'shading',
+      origin: vec3(0, 0, ht),
+      normal: vec3(0, 0, 1),
+      uAxis: vec3(1, 0, 0),
+      vAxis: vec3(0, 1, 0),
+      uMin: 0,
+      uMax: xMax,
+      vMin: -hw,
+      vMax: hw,
+    });
+  }
+
+  const led = activeLed(project);
+  const ledX = -(led.gap + Math.max(0, led.offsetX));
+  const minX = Math.min(-reflConfig.extension - 1, ledX - led.emittingHeight, 0);
+  const maxX = Math.max(L, reflector ? reflector.xMax : L);
+  const yExtent = Math.max(W / 2, reflConfig.width / 2, (led.count * led.pitch) / 2 + led.emittingWidth / 2);
+  const zMin = Math.min(-ht - (reflConfig.enabled ? reflConfig.airGap : 0), -ht);
+  const zMax = Math.max(ht, ht);
+
+  const bmin = vec3(minX, -yExtent, zMin);
+  const bmax = vec3(maxX, yExtent, zMax);
+  const center = vec3((bmin.x + bmax.x) / 2, 0, (bmin.z + bmax.z) / 2);
+  const radius =
+    0.5 * Math.hypot(bmax.x - bmin.x, bmax.y - bmin.y, bmax.z - bmin.z) || 20;
+
+  return {
+    lgp: {
+      min: vec3(0, -hw, -ht),
+      max: vec3(L, hw, ht),
+      center: vec3(L / 2, 0, 0),
+    },
+    surfaces: surf,
+    reflector,
+    shading,
+    topFaceStartX: topStart,
+    bounds: { min: bmin, max: bmax, center, radius },
+  };
+}
+
+/** Ray–plane (finite rectangle) intersection in scalar form. */
+export function intersectSurface(
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  s: SurfaceDef,
+): Hit | null {
+  const denom = dx * s.normal.x + dy * s.normal.y + dz * s.normal.z;
+  if (Math.abs(denom) < NUMERIC.PARALLEL_EPS) return null;
+  const t =
+    ((s.origin.x - ox) * s.normal.x +
+      (s.origin.y - oy) * s.normal.y +
+      (s.origin.z - oz) * s.normal.z) /
+    denom;
+  if (!(t > NUMERIC.PARALLEL_EPS)) return null;
+  const px = ox + dx * t;
+  const py = oy + dy * t;
+  const pz = oz + dz * t;
+  const rx = px - s.origin.x;
+  const ry = py - s.origin.y;
+  const rz = pz - s.origin.z;
+  const u = rx * s.uAxis.x + ry * s.uAxis.y + rz * s.uAxis.z;
+  if (u < s.uMin || u > s.uMax) return null;
+  const v = rx * s.vAxis.x + ry * s.vAxis.y + rz * s.vAxis.z;
+  if (v < s.vMin || v > s.vMax) return null;
+  return { t, surface: s, point: vec3(px, py, pz) };
+}
+
+/** Nearest surface hit for a ray, excluding hits closer than `minT`. */
+export function intersectScene(
+  scene: Scene,
+  ox: number,
+  oy: number,
+  oz: number,
+  dx: number,
+  dy: number,
+  dz: number,
+  minT = NUMERIC.PARALLEL_EPS,
+): Hit | null {
+  let best: Hit | null = null;
+  const surfaces = scene.surfaces;
+  for (let i = 0; i < surfaces.length; i++) {
+    const h = intersectSurface(ox, oy, oz, dx, dy, dz, surfaces[i]);
+    if (h && h.t > minT && (!best || h.t < best.t)) best = h;
+  }
+  return best;
+}
+
+export function surfaceById(scene: Scene, id: number): SurfaceDef | undefined {
+  return scene.surfaces.find((s) => s.id === id);
+}
+
+/** True when the point is strictly inside the LGP box. */
+export function isInsideLgp(scene: Scene, p: Vec3): boolean {
+  const { min, max } = scene.lgp;
+  return p.x > min.x && p.x < max.x && p.y > min.y && p.y < max.y && p.z > min.z && p.z < max.z;
+}
+
+/** Centre of LED `index` on its emitting plane (mm). */
+export function ledCenter(project: ProjectFile, index: number): Vec3 {
+  const led = activeLed(project);
+  const y = (index - (led.count - 1) / 2) * led.pitch + led.offsetY;
+  return vec3(-(led.gap + Math.max(0, led.offsetX)), y, led.offsetZ);
+}
+
+/** Axis-aligned LED emitting rectangle (centre, extents) on the emitting plane. */
+export function ledAperture(project: ProjectFile, index: number): {
+  center: Vec3;
+  width: number;
+  height: number;
+} {
+  const led = activeLed(project);
+  return {
+    center: ledCenter(project, index),
+    width: led.emittingWidth,
+    height: led.emittingHeight,
+  };
+}

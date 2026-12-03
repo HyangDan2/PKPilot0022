@@ -1,7 +1,7 @@
 {
   "name": "pkpilot0022-luminea",
   "private": true,
-  "version": "1.0.0-rc.1",
+  "version": "1.0.0-rc.2",
   "description": "LUMINÉA — 3D Optical Simulation Workbench, powered by GEISLI Engine v1.0",
   "type": "module",
   "scripts": {
@@ -10,8 +10,13 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench": "vite-node scripts/benchmark.ts",
+    "e2e": "python3 scripts/e2e.py",
+    "qa:rc2": "python3 scripts/rc2-qa.py",
+    "report:rc2": "vite-node scripts/rc2-report.ts"
   },
+  "//": "Static-only: no runtime server, no external API. Playwright is installed in the host environment.",
   "dependencies": {
     "react": "18.3.1",
     "react-dom": "18.3.1",

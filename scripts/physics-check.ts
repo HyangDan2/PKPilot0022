@@ -1,0 +1,21 @@
+import { criticalAngle, fresnelReflectance, dielectricInteraction } from '../src/engine/optics';
+import { createDefaultProject } from '../src/engine/project';
+import { createEmissionPlan } from '../src/engine/emission';
+import { traceRays } from '../src/engine/tracer';
+import { normalize, vec3, DEG, RAD } from '../src/engine/vec3';
+
+const c = criticalAngle(1.49, 1);
+console.log('critical_deg', (c! * RAD).toFixed(8));
+console.log('R_normal', fresnelReflectance(1, 1, 1.49).reflectance.toFixed(10));
+const inter = dielectricInteraction(normalize(vec3(Math.cos(45 * DEG), 0, Math.sin(45 * DEG))), vec3(0, 0, 1), 1, 1.49);
+console.log('snell_45_deg', inter.refractionAngleDeg!.toFixed(6));
+const inter2 = dielectricInteraction(normalize(vec3(Math.sin(30 * DEG), 0, -Math.cos(30 * DEG))), vec3(0, 0, -1), 1.49, 1);
+console.log('emerge_30_deg', inter2.refractionAngleDeg!.toFixed(6));
+const p = createDefaultProject();
+const rays = createEmissionPlan(p, { rayCount: 10000, seed: p.simulation.randomSeed });
+const { result } = traceRays(p, rays);
+const e = result.energy;
+console.log('rays', result.summary.rays, 'segments', result.summary.segments, 'ms', result.stats.elapsedMs.toFixed(1));
+console.log('initial', e.initial.toFixed(6), 'coupled', e.coupledPower.toFixed(6), (100 * e.coupledPower / e.initial).toFixed(2) + '%');
+console.log('top', (100 * e.topLeakage / e.initial).toFixed(4), 'bottom', (100 * e.bottomLeakage / e.initial).toFixed(4), 'side', (100 * e.sideLeakage / e.initial).toFixed(2), 'absorbed', (100 * e.absorbed / e.initial).toFixed(2));
+console.log('relError', e.relativeError.toExponential(3));

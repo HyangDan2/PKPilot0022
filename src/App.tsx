@@ -1,0 +1,792 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AboutModal } from './components/AboutModal';
+import { Toolbar } from './components/Header';
+import { ObjectTree } from './components/ObjectTree';
+import { PropertyDrawer } from './components/PropertyDrawer';
+import { RayInspectorPanel } from './components/RayInspectorPanel';
+import { StatusBar } from './components/StatusBar';
+import { TraceSetupPanel } from './components/TraceSetupPanel';
+import { computeKpi } from './engine/analysis';
+import { activeLed, cloneProject, createDefaultProject } from './engine/project';
+import type { ProjectFile } from './engine/project';
+import { defaultSweepConfig } from './engine/sweep';
+import type { SweepConfig, SweepResult } from './engine/sweep';
+import type { RayPath, TraceResult } from './engine/types';
+import { RAY_CLASSIFICATION_LABEL } from './engine/types';
+import { detectorMapCsv, distributionCsv, downloadText, exportFileNames, kpiCsv } from './state/exports';
+import {
+  configHash,
+  nextRunId,
+  resultStatus,
+} from './state/resultLifecycle';
+import type { ResultRecord, RunIdentity } from './state/resultLifecycle';
+import {
+  importProjectJson,
+  latestSnapshot,
+  loadAutosave,
+  loadSnapshot,
+  saveAutosave,
+  saveSnapshot,
+} from './state/storage';
+import { bufferStats, legendSpec } from './render/colors';
+import {
+  DEFAULT_FAN,
+  DEFAULT_SINGLE,
+  DEFAULT_VIEW,
+  type FanRayConfig,
+  type ObjectSelection,
+  type RayMode,
+  type SelectionState,
+  type SingleRayConfig,
+  type ThemeName,
+  type ViewSettings,
+  type WorkspaceId,
+} from './state/types';
+import { useEngineWorker } from './state/useEngine';
+import { Viewport } from './viewport/Viewport';
+import type { Workbench } from './viewport/Workbench';
+import { AnalysisWorkspace } from './workspaces/AnalysisWorkspace';
+import { SweepWorkspace } from './workspaces/SweepWorkspace';
+
+const THEME_KEY = 'hd2-theme';
+const WS_KEY = 'luminea.workspace';
+const LEFT_W_KEY = 'luminea.left-width';
+const DRAWER_W_KEY = 'luminea.drawer-width';
+
+const download = (filename: string, content: BlobPart, type: string): void => {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+export default function App() {
+  const [project, setProject] = useState<ProjectFile>(() => loadAutosave()?.project ?? createDefaultProject());
+  const [revision, setRevision] = useState(0);
+  const [theme, setTheme] = useState<ThemeName>(() => {
+    const stored = localStorage.getItem(THEME_KEY);
+    return stored === 'dark' ? 'dark' : 'light';
+  });
+  const [workspace, setWorkspaceState] = useState<WorkspaceId>(() => {
+    const stored = localStorage.getItem(WS_KEY);
+    return stored === 'trace' || stored === 'analysis' || stored === 'sweep' ? stored : 'design';
+  });
+  const [view, setViewState] = useState<ViewSettings>(DEFAULT_VIEW);
+  const [mode, setMode] = useState<RayMode>('distribution');
+  const [single, setSingleState] = useState<SingleRayConfig>(DEFAULT_SINGLE);
+  const [fan, setFanState] = useState<FanRayConfig>(DEFAULT_FAN);
+  const [traceRecord, setTraceRecord] = useState<ResultRecord<TraceResult> | null>(null);
+  const [paths, setPaths] = useState<RayPath[]>([]);
+  const [objectSelection, setObjectSelection] = useState<ObjectSelection | null>(null);
+  const [raySelection, setRaySelection] = useState<SelectionState | null>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const [selectedDetectorId, setSelectedDetectorId] = useState('det-primary');
+  const [sweepConfig, setSweepConfigState] = useState<SweepConfig>(() => defaultSweepConfig(project));
+  const [sweepRecord, setSweepRecord] = useState<ResultRecord<SweepResult> | null>(null);
+  const [leftWidth, setLeftWidth] = useState<number>(() => {
+    const stored = Number(localStorage.getItem(LEFT_W_KEY));
+    return Number.isFinite(stored) && stored >= 180 ? stored : 232;
+  });
+  const [drawerWidth, setDrawerWidth] = useState<number>(() => {
+    const stored = Number(localStorage.getItem(DRAWER_W_KEY));
+    return Number.isFinite(stored) && stored >= 260 ? stored : 300;
+  });
+  const [mobilePanel, setMobilePanel] = useState<'none' | 'left' | 'right'>('none');
+  const workbenchRef = useRef<Workbench | null>(null);
+  const activeRun = useRef<RunIdentity | null>(null);
+  const worker = useEngineWorker();
+
+  const result = traceRecord?.result ?? null;
+  const sweepResult = sweepRecord?.result ?? null;
+  const traceStatus = resultStatus(traceRecord, project, revision);
+  const sweepStatus = resultStatus(sweepRecord, project, revision);
+  const kpi = useMemo(() => (result ? computeKpi(result, project) : null), [result, project]);
+  const stale = traceStatus === 'stale';
+
+  // --- persistence ---------------------------------------------------------
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem(THEME_KEY, theme);
+    document
+      .querySelector('meta[name="theme-color"]')
+      ?.setAttribute('content', theme === 'dark' ? '#0B1020' : '#FAFAFD');
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(WS_KEY, workspace);
+    setMobilePanel('none');
+  }, [workspace]);
+
+  useEffect(() => {
+    localStorage.setItem(LEFT_W_KEY, String(leftWidth));
+  }, [leftWidth]);
+
+  useEffect(() => {
+    localStorage.setItem(DRAWER_W_KEY, String(drawerWidth));
+  }, [drawerWidth]);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => saveAutosave(project), 700);
+    return () => window.clearTimeout(handle);
+  }, [project]);
+
+  useEffect(() => {
+    if (!project.detectors.some((d) => d.id === selectedDetectorId)) {
+      setSelectedDetectorId(project.detectors[0]?.id ?? 'det-primary');
+    }
+  }, [project.detectors, selectedDetectorId]);
+
+  // --- state helpers -------------------------------------------------------
+  const update = useCallback((fn: (draft: ProjectFile) => void) => {
+    setProject((prev) => {
+      const draft = cloneProject(prev);
+      fn(draft);
+      draft.metadata.modifiedAt = new Date().toISOString();
+      return draft;
+    });
+    setRevision((r) => r + 1);
+  }, []);
+
+  const setView = useCallback((patch: Partial<ViewSettings>) => {
+    setViewState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const setSingle = useCallback((patch: Partial<SingleRayConfig>) => {
+    setSingleState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const setFan = useCallback((patch: Partial<FanRayConfig>) => {
+    setFanState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const setSweepConfig = useCallback((patch: Partial<SweepConfig>) => {
+    setSweepConfigState((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const setWorkspace = useCallback((id: WorkspaceId) => {
+    // Switching workspaces must never reset the project or re-run the solver.
+    setWorkspaceState(id);
+  }, []);
+
+  const identityFor = (runId: string): RunIdentity => ({
+    runId,
+    projectRevision: revision,
+    configHash: configHash(project),
+  });
+
+  // --- run orchestration ---------------------------------------------------
+  const runTrace = useCallback(
+    async (target: RayMode) => {
+      const identity = identityFor(nextRunId());
+      activeRun.current = identity;
+      try {
+        if (target === 'distribution') {
+          const job = await worker.actions.runDistribution(
+            project,
+            { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
+            identity,
+          );
+          if (activeRun.current?.runId !== identity.runId) return;
+          setTraceRecord({
+            identity,
+            status: job.cancelled ? 'cancelled' : 'current',
+            completedAt: new Date().toISOString(),
+            result: job.result,
+          });
+          setPaths([]);
+          setRaySelection(null);
+          setMessage(
+            job.cancelled
+              ? `취소됨 · ${job.result.summary.rays.toLocaleString()} rays 완료`
+              : `${job.result.summary.rays.toLocaleString()} rays · ${job.result.summary.segments.toLocaleString()} segments · ${Math.round(
+                  job.result.stats.elapsedMs,
+                )} ms`,
+          );
+        } else if (target === 'single') {
+          const job = await worker.actions.runSingle(project, single, identity);
+          if (activeRun.current?.runId !== identity.runId) return;
+          setTraceRecord({
+            identity,
+            status: 'current',
+            completedAt: new Date().toISOString(),
+            result: job.result,
+          });
+          setPaths(job.paths);
+          const path = job.paths[0];
+          setRaySelection(path ? { rayIndex: 0, segmentIndex: 0, path, origin: 'single' } : null);
+          setMessage(
+            path ? `Ray #${path.id} · ${RAY_CLASSIFICATION_LABEL[path.classification]}` : '광선 없음',
+          );
+        } else {
+          const job = await worker.actions.runFan(project, fan, identity);
+          if (activeRun.current?.runId !== identity.runId) return;
+          setTraceRecord({
+            identity,
+            status: 'current',
+            completedAt: new Date().toISOString(),
+            result: job.result,
+          });
+          setPaths(job.paths);
+          setRaySelection(null);
+          setMessage(`${job.paths.length} fan rays · ${job.result.summary.segments.toLocaleString()} segments`);
+        }
+      } catch (err) {
+        if (activeRun.current?.runId === identity.runId) {
+          setTraceRecord({
+            identity,
+            status: 'failed',
+            completedAt: new Date().toISOString(),
+            result: traceRecord?.result as TraceResult,
+          });
+          setMessage((err as Error).message);
+        }
+      }
+    },
+    [project, single, fan, revision, worker.actions, traceRecord],
+  );
+
+  const runSweepNow = useCallback(async () => {
+    const identity = identityFor(nextRunId());
+    activeRun.current = identity;
+    try {
+      const job = await worker.actions.runSweep(project, sweepConfig, identity);
+      if (activeRun.current?.runId !== identity.runId) return;
+      setSweepRecord({
+        identity,
+        status: job.cancelled ? 'cancelled' : 'current',
+        completedAt: new Date().toISOString(),
+        result: job.sweep,
+      });
+      setMessage(
+        job.cancelled
+          ? `Sweep 취소됨 · ${job.sweep.cases.length} cases 완료`
+          : `Sweep ${job.sweep.cases.length} cases · ${Math.round(job.sweep.elapsedMs)} ms${
+              job.sweep.excluded.length ? ` · 유효성 미확보 ${job.sweep.excluded.length}건` : ''
+            }`,
+      );
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+  }, [project, sweepConfig, revision, worker.actions]);
+
+  // Fit the camera once on first paint so the model fills the viewport.
+  useEffect(() => {
+    const handle = window.setTimeout(() => setViewState((v) => ({ ...v, fitRequest: (v.fitRequest ?? 0) + 1 })), 350);
+    return () => window.clearTimeout(handle);
+  }, []);
+
+  const runCurrent = useCallback(() => {
+    if (workspace === 'sweep') void runSweepNow();
+    else if (workspace === 'trace') void runTrace(mode);
+    else void runTrace('distribution');
+  }, [workspace, mode, runTrace, runSweepNow]);
+
+  // --- picking -------------------------------------------------------------
+  const findSegmentIndex = useCallback(
+    (path: RayPath, end: { x: number; y: number; z: number } | null): number | null => {
+      if (!end) return null;
+      let best = -1;
+      let bestD = Infinity;
+      path.segments.forEach((seg, i) => {
+        const d = Math.hypot(seg.end.x - end.x, seg.end.y - end.y, seg.end.z - end.z);
+        if (d < bestD) {
+          bestD = d;
+          best = i;
+        }
+      });
+      return bestD < 1e-3 ? best : null;
+    },
+    [],
+  );
+
+  const handlePick = useCallback(
+    async (pick: { rayIndex: number | null; segmentIndex: number | null; object?: string } | null) => {
+      if (!pick) {
+        if (workspace === 'trace') setRaySelection(null);
+        return;
+      }
+      if (pick.object && workspace === 'design') {
+        if (pick.object.startsWith('detector:')) {
+          setObjectSelection({ kind: 'detector', detectorId: pick.object.split(':')[1] });
+        } else {
+          const kind =
+            pick.object === 'lgp'
+              ? 'lgp'
+              : pick.object === 'led'
+                ? 'led-geometry'
+                : pick.object === 'reflector'
+                  ? 'reflector'
+                  : pick.object === 'shading'
+                    ? 'shading'
+                    : null;
+          if (kind) setObjectSelection({ kind });
+        }
+        return;
+      }
+      if (pick.rayIndex == null) {
+        setRaySelection(null);
+        return;
+      }
+      const end =
+        pick.segmentIndex != null && result?.buffer
+          ? {
+              x: result.buffer.positions[pick.segmentIndex * 6 + 3],
+              y: result.buffer.positions[pick.segmentIndex * 6 + 4],
+              z: result.buffer.positions[pick.segmentIndex * 6 + 5],
+            }
+          : null;
+      if (mode === 'distribution' && workspace === 'trace') {
+        try {
+          const job = await worker.actions.runRayDetail(
+            project,
+            { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
+            pick.rayIndex,
+          );
+          const path = job.paths[0];
+          if (!path) return;
+          setRaySelection({
+            rayIndex: pick.rayIndex,
+            segmentIndex: findSegmentIndex(path, end),
+            path,
+            origin: 'distribution',
+          });
+        } catch (err) {
+          setMessage((err as Error).message);
+        }
+        return;
+      }
+      const path = paths.find((p) => p.id === pick.rayIndex) ?? paths[0];
+      if (!path) return;
+      setRaySelection({
+        rayIndex: pick.rayIndex,
+        segmentIndex: findSegmentIndex(path, end),
+        path,
+        origin: mode,
+      });
+    },
+    [workspace, mode, project, paths, result, worker.actions, findSegmentIndex],
+  );
+
+  // --- exports -------------------------------------------------------------
+  const exportProject = useCallback(() => {
+    download(
+      `luminea-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify(project, null, 2),
+      'application/json',
+    );
+    setMessage('프로젝트 JSON을 저장했습니다.');
+  }, [project]);
+
+  const importProject = useCallback((text: string, fileName: string) => {
+    const parsed = importProjectJson(text);
+    if (!parsed.valid) {
+      setMessage(`프로젝트 검증 실패: ${parsed.errors[0]}`);
+      window.alert(`프로젝트 JSON 검증에 실패했습니다.\n\n${parsed.errors.join('\n')}`);
+      return;
+    }
+    setProject(parsed.project);
+    setRevision((r) => r + 1);
+    setSweepConfigState(defaultSweepConfig(parsed.project));
+    setSweepRecord(null);
+    setTraceRecord(null);
+    setRaySelection(null);
+    setObjectSelection(null);
+    setMessage(
+      `${fileName} 불러오기 완료${parsed.migration.length ? ` · 마이그레이션 ${parsed.migration.length}건` : ''}${
+        parsed.warnings.length ? ` · 경고 ${parsed.warnings.length}건` : ''
+      }`,
+    );
+  }, []);
+
+  const saveLocal = useCallback(() => {
+    const res = saveSnapshot(project);
+    setMessage(res.message);
+  }, [project]);
+
+  const restoreLatestLocal = useCallback(() => {
+    const latest = latestSnapshot();
+    if (!latest) {
+      setMessage('복원할 로컬 저장본이 없습니다.');
+      return;
+    }
+    const restored = loadSnapshot(latest.id);
+    if (!restored) return;
+    setProject(restored);
+    setRevision((r) => r + 1);
+    setSweepConfigState(defaultSweepConfig(restored));
+    setRaySelection(null);
+    setMessage(`로컬 저장본 복원 · ${latest.name}`);
+  }, []);
+
+  const restoreAutosave = useCallback(() => {
+    const auto = loadAutosave();
+    if (!auto) {
+      setMessage('자동 저장본이 없습니다.');
+      return;
+    }
+    setProject(auto.project);
+    setRevision((r) => r + 1);
+    setSweepConfigState(defaultSweepConfig(auto.project));
+    setRaySelection(null);
+    setMessage('자동 저장본을 복원했습니다.');
+  }, []);
+
+  const exportDistribution = useCallback(() => {
+    downloadText(exportFileNames.distribution(), distributionCsv(project));
+    setMessage('LED Distribution CSV를 저장했습니다.');
+  }, [project]);
+
+  const exportDetectorMap = useCallback(() => {
+    const grid =
+      result?.detection.detectors.find((g) => g.id === selectedDetectorId) ??
+      result?.detection.detectors[0];
+    if (!grid) {
+      setMessage('Detector 데이터가 없습니다. 먼저 시뮬레이션을 실행하세요.');
+      return;
+    }
+    downloadText(exportFileNames.detectorMap(grid.id), detectorMapCsv(grid));
+    setMessage('Detector Map CSV를 저장했습니다.');
+  }, [result, selectedDetectorId]);
+
+  const exportKpi = useCallback(() => {
+    if (!kpi) {
+      setMessage('KPI 데이터가 없습니다.');
+      return;
+    }
+    downloadText(exportFileNames.kpi(), kpiCsv(kpi));
+    setMessage('KPI CSV를 저장했습니다.');
+  }, [kpi]);
+
+  const exportPng = useCallback(() => {
+    const instance = workbenchRef.current;
+    if (!instance) return;
+    const dataUrl = instance.screenshot();
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = `luminea-viewport-${Date.now()}.png`;
+    a.click();
+    setMessage('3D Viewport PNG를 저장했습니다.');
+  }, []);
+
+  // --- keyboard ------------------------------------------------------------
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement;
+      if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (e.key === 'r' || e.key === 'R') runCurrent();
+      if (e.key === 'Escape') {
+        setRaySelection(null);
+        setObjectSelection(null);
+      }
+      if (e.key === '0') setView({ preset: 'iso' });
+      if (e.key === '1') setView({ preset: 'top' });
+      if (e.key === '2') setView({ preset: 'side' });
+      if (e.key === '3') setView({ preset: 'front' });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [runCurrent, setView]);
+
+  // --- derived -------------------------------------------------------------
+  const legend = useMemo(() => {
+    const buffer = result?.buffer ?? null;
+    const stats = buffer
+      ? bufferStats(buffer)
+      : { maxEmission: 90, minPower: 1e-6, maxPower: 1, maxDistance: 1, sources: activeLed(project).count };
+    return legendSpec(view.colorMode, stats, stats.sources);
+  }, [result, view.colorMode, project]);
+
+  const status = useMemo(() => {
+    const lgp = project.geometry.lgp;
+    const led = activeLed(project);
+    const rays = result?.summary.rays ?? project.simulation.rayCount;
+    return `LGP ${lgp.length}×${lgp.width}×${lgp.thickness} mm · n ${project.materials.lgp.refractiveIndex} · LED ×${led.count} @ ${led.pitch} mm · ${rays.toLocaleString()} rays`;
+  }, [project, result]);
+
+  const resetProject = useCallback(() => {
+    const fresh = createDefaultProject();
+    setProject(fresh);
+    setRevision((r) => r + 1);
+    setSweepConfigState(defaultSweepConfig(fresh));
+    setSweepRecord(null);
+    setTraceRecord(null);
+    setRaySelection(null);
+    setObjectSelection(null);
+    setMessage('기본 데모 프로젝트로 초기화했습니다.');
+  }, []);
+
+  const showDrawer = workspace === 'design' && objectSelection != null;
+  const showInspector = workspace === 'trace' && raySelection != null;
+  const hasRight = showDrawer || showInspector;
+
+  const runLabel =
+    workspace === 'sweep'
+      ? 'Sweep'
+      : workspace === 'trace'
+        ? mode === 'single'
+          ? 'Single'
+          : mode === 'fan'
+            ? 'Fan'
+            : 'Distribution'
+        : 'Distribution';
+
+  return (
+    <div className="app" data-workspace={workspace}>
+      <Toolbar
+        theme={theme}
+        onToggleTheme={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+        onAbout={() => setAboutOpen(true)}
+        workspace={workspace}
+        setWorkspace={(id) => setWorkspace(id)}
+        running={worker.running}
+        progress={worker.progress ? { done: worker.progress.done, total: worker.progress.total } : null}
+        runLabel={runLabel}
+        onRun={runCurrent}
+        onCancel={worker.actions.cancel}
+        onResetProject={resetProject}
+        onImportProject={importProject}
+        onExportProject={exportProject}
+        onExportPng={exportPng}
+        onExportCsv={exportKpi}
+        onExportDistribution={exportDistribution}
+        onExportDetector={exportDetectorMap}
+        onSaveLocal={saveLocal}
+        onRestoreLocal={restoreLatestLocal}
+        onRestoreAutosave={restoreAutosave}
+        projectName={project.metadata.name}
+        stale={stale}
+      />
+
+      <main
+        className={`main ws-${workspace} ${hasRight ? 'has-right' : ''} mobile-${mobilePanel}`}
+        style={
+          {
+            '--left-w': `${leftWidth}px`,
+            '--right-w': `${drawerWidth}px`,
+          } as React.CSSProperties
+        }
+      >
+        {(workspace === 'design' || workspace === 'trace') && (
+          <div className="slot-left">
+            {workspace === 'design' ? (
+              <ObjectTree
+                project={project}
+                selection={objectSelection}
+                onSelect={(next) => {
+                  setObjectSelection(next);
+                  // Mobile: after picking an object, show its property sheet.
+                  if (next && window.matchMedia('(max-width: 900px)').matches) {
+                    setMobilePanel('right');
+                  }
+                }}
+                onNavigate={() => setMobilePanel('none')}
+              />
+            ) : (
+              <TraceSetupPanel
+                project={project}
+                mode={mode}
+                setMode={setMode}
+                single={single}
+                setSingle={setSingle}
+                fan={fan}
+                setFan={setFan}
+                update={update}
+              />
+            )}
+          </div>
+        )}
+
+        {(workspace === 'design' || workspace === 'trace') && (
+          <div
+            className="panel-resizer left"
+            title="패널 폭 조절"
+            onPointerDown={(e) => {
+              const startX = e.clientX;
+              const start = leftWidth;
+              const move = (ev: PointerEvent): void => {
+                setLeftWidth(Math.min(420, Math.max(180, start + (ev.clientX - startX))));
+              };
+              const up = (): void => {
+                window.removeEventListener('pointermove', move);
+                window.removeEventListener('pointerup', up);
+              };
+              window.addEventListener('pointermove', move);
+              window.addEventListener('pointerup', up);
+            }}
+          />
+        )}
+
+        <div className="slot-center">
+          <div className="view-wrap" hidden={workspace === 'analysis' || workspace === 'sweep'}>
+            <Viewport
+              project={project}
+              theme={theme}
+              view={view}
+              setView={setView}
+              buffer={result?.buffer ?? null}
+              selection={raySelection}
+              legend={legend}
+              onPick={(pick) => void handlePick(pick)}
+              onInstance={(instance) => {
+                workbenchRef.current = instance;
+              }}
+              status={status}
+            />
+            {workspace === 'trace' && (
+              <div className="trace-summary" data-testid="trace-summary">
+                {raySelection ? (
+                  <>
+                    <span className="ts-ray">Ray #{raySelection.rayIndex}</span>
+                    <span>{RAY_CLASSIFICATION_LABEL[raySelection.path.classification]}</span>
+                    <span>
+                      Segment {raySelection.segmentIndex != null ? raySelection.segmentIndex : '—'} ·{' '}
+                      {raySelection.path.segments.length} segments
+                    </span>
+                    <span>{raySelection.path.pathLength.toFixed(2)} mm</span>
+                  </>
+                ) : (
+                  <span className="ts-empty">
+                    Selected Ray / Interaction Summary — 광선을 클릭하면 Segment 단위 상세가 열립니다.
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {workspace === 'analysis' && (
+            <AnalysisWorkspace
+              project={project}
+              result={result}
+              kpi={kpi}
+              resultStatus={traceStatus}
+              theme={theme}
+              selectedDetectorId={selectedDetectorId}
+              onSelectDetector={setSelectedDetectorId}
+              update={update}
+              onMessage={setMessage}
+              onExportDetector={exportDetectorMap}
+              onExportKpi={exportKpi}
+            />
+          )}
+
+          {workspace === 'sweep' && (
+            <SweepWorkspace
+              project={project}
+              config={sweepConfig}
+              setConfig={setSweepConfig}
+              result={sweepResult}
+              running={worker.running && worker.phase === 'sweep'}
+              progress={worker.progress ? { done: worker.progress.done, total: worker.progress.total } : null}
+              onRun={() => void runSweepNow()}
+              onCancel={worker.actions.cancel}
+              onApplyProject={(next) => {
+                setProject(next);
+                setRevision((r) => r + 1);
+                setMessage('Sweep Case를 프로젝트에 적용했습니다 — 재해석이 필요합니다.');
+              }}
+              update={update}
+              onMessage={setMessage}
+              theme={theme}
+              stale={sweepStatus === 'stale'}
+            />
+          )}
+        </div>
+
+        {hasRight && (
+          <div
+            className="panel-resizer right"
+            title="패널 폭 조절"
+            onPointerDown={(e) => {
+              const startX = e.clientX;
+              const start = drawerWidth;
+              const move = (ev: PointerEvent): void => {
+                setDrawerWidth(Math.min(460, Math.max(260, start - (ev.clientX - startX))));
+              };
+              const up = (): void => {
+                window.removeEventListener('pointermove', move);
+                window.removeEventListener('pointerup', up);
+              };
+              window.addEventListener('pointermove', move);
+              window.addEventListener('pointerup', up);
+            }}
+          />
+        )}
+
+        {hasRight && (
+          <div className="slot-right">
+            {showDrawer && objectSelection && (
+              <PropertyDrawer
+                project={project}
+                selection={objectSelection}
+                update={update}
+                onClose={() => setObjectSelection(null)}
+                onSelect={setObjectSelection}
+                onMessage={setMessage}
+              />
+            )}
+            {showInspector && raySelection && (
+              <RayInspectorPanel
+                selection={raySelection}
+                onSelectSegment={(index) =>
+                  setRaySelection((prev) => (prev ? { ...prev, segmentIndex: index } : prev))
+                }
+                onClearSelection={() => setRaySelection(null)}
+              />
+            )}
+          </div>
+        )}
+
+        {workspace === 'design' && !showDrawer && (
+          <div className="slot-right collapsed" aria-hidden />
+        )}
+      </main>
+
+      <StatusBar
+        status={status}
+        kpi={kpi}
+        resultStatus={traceStatus}
+        running={worker.running}
+        message={message}
+        sweep={
+          workspace === 'sweep'
+            ? sweepResult
+              ? {
+                  cases: sweepResult.cases.length,
+                  excluded: sweepResult.excluded.length,
+                  elapsedMs: sweepResult.elapsedMs,
+                  status: sweepStatus,
+                }
+              : null
+            : null
+        }
+      />
+
+      <div className="mobile-bar" role="toolbar" aria-label="Workspace panels">
+        <button
+          type="button"
+          className={mobilePanel === 'left' ? 'active' : ''}
+          onClick={() => setMobilePanel((p) => (p === 'left' ? 'none' : 'left'))}
+          data-testid="mobile-tree"
+        >
+          {workspace === 'trace' ? 'Ray Setup' : 'Model Tree'}
+        </button>
+        {hasRight && (
+          <button
+            type="button"
+            className={mobilePanel === 'right' ? 'active' : ''}
+            onClick={() => setMobilePanel((p) => (p === 'right' ? 'none' : 'right'))}
+            data-testid="mobile-drawer"
+          >
+            {showDrawer ? 'Properties' : 'Ray Inspector'}
+          </button>
+        )}
+      </div>
+
+      <AboutModal open={aboutOpen} onClose={() => setAboutOpen(false)} />
+    </div>
+  );
+}
