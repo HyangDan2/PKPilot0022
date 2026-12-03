@@ -1,5 +1,6 @@
 node_modules/
 dist/
+dist-cad/
 dist-ssr/
 coverage/
 *.local
