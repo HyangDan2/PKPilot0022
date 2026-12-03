@@ -1,6 +1,6 @@
 import { NUMERIC, SURFACE_ID, SURFACE_LABEL } from './constants';
 import type { ProjectFile } from './project';
-import { activeLed, activeReflector } from './project';
+import { activeLed, activeReflector, activeShading } from './project';
 import type { Vec3 } from './types';
 import { vec3 } from './vec3';
 
@@ -84,9 +84,11 @@ export function buildScene(project: ProjectFile): Scene {
     vMax: ht,
   });
 
-  // 3 — top face Z = +T/2 (outward normal +Z); masked by shading in physical mode
-  const physicalShading = project.shading.mode === 'physical' && project.shading.length > 0;
-  const topStart = physicalShading ? Math.min(project.shading.length, L) : 0;
+  // 3 — top face Z = +T/2 (outward normal +Z); masked by a physical shading
+  // boundary (absorbing / reflecting). "reference" leaves the top face intact.
+  const shadingConfig = activeShading(project);
+  const physicalShading = shadingConfig.mode !== 'reference' && shadingConfig.length > 0;
+  const topStart = physicalShading ? Math.min(shadingConfig.length, L) : 0;
   surf.push({
     id: SURFACE_ID.LGP_TOP,
     label: SURFACE_LABEL[SURFACE_ID.LGP_TOP],
@@ -171,10 +173,10 @@ export function buildScene(project: ProjectFile): Scene {
     });
   }
 
-  // 8 — physical shading absorber over the top face, X in [0, Ls]
+  // 8 — physical shading boundary over the top face, X in [0, Ls]
   let shading: Scene['shading'] = null;
   if (physicalShading) {
-    const xMax = Math.min(project.shading.length, L);
+    const xMax = Math.min(shadingConfig.length, L);
     shading = { xMin: 0, xMax, z: ht, yMin: -hw, yMax: hw };
     surf.push({
       id: SURFACE_ID.SHADING_ABSORBER,

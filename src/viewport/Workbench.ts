@@ -17,6 +17,7 @@ import {
   LineSegments,
   LinearFilter,
   Material,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   MeshPhongMaterial,
@@ -27,10 +28,12 @@ import {
   PlaneGeometry,
   Points,
   PointsMaterial,
+  Raycaster,
   Scene as ThreeScene,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
+  Vector2,
   Vector3,
   WebGLRenderer,
 } from 'three';
@@ -74,9 +77,15 @@ export interface ViewSettings {
   fitRequest?: number;
 }
 
-interface PickResult {
-  rayIndex: number;
-  segmentIndex: number;
+export interface PickResult {
+  /** Ray hit (null when an object was picked instead). */
+  rayIndex: number | null;
+  segmentIndex: number | null;
+  /**
+   * Object selection key when the click did not hit a ray:
+   *   lgp | led | reflector | shading | detector:<id>
+   */
+  object?: string;
 }
 
 const THEME = {
@@ -195,6 +204,7 @@ export class Workbench {
   private visibleSegments: Uint32Array = new Uint32Array(0);
   private visibleRaySet = new Set<number>();
   private pickHandler: ((pick: PickResult | null) => void) | null = null;
+  private raycaster = new Raycaster();
   private pointerStart: { x: number; y: number } | null = null;
   private resizeObserver: ResizeObserver;
   private disposed = false;
@@ -418,7 +428,15 @@ export class Workbench {
       ? new Vector3(boundsCenter.x, boundsCenter.y, boundsCenter.z)
       : new Vector3(15, 0, 0);
     const radius = this.opticalScene?.bounds.radius ?? 20;
-    const distance = radius * 2.7;
+    // Fit both axes: a narrow (mobile) viewport needs a larger distance than the
+    // vertical field of view alone would give, otherwise the model is cropped.
+    const aspect = Math.max(
+      0.2,
+      this.container.clientWidth / Math.max(1, this.container.clientHeight),
+    );
+    const vFov = (this.perspective.fov * Math.PI) / 180;
+    const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
+    const distance = Math.max(radius * 2.7, (radius * 1.15) / Math.sin(Math.min(vFov, hFov) / 2));
     const cameraChanged = this.appliedProjection !== projection || !this.controls;
     const presetChanged = this.appliedPreset !== preset;
 
@@ -513,6 +531,7 @@ export class Workbench {
       side: DoubleSide,
     });
     const lgp = new Mesh(lgpGeo, lgpMat);
+    lgp.userData.object = 'lgp';
     lgp.position.copy(center);
     lgp.renderOrder = 1;
     lgp.visible = this.settings.showLgp;
@@ -547,6 +566,7 @@ export class Workbench {
         depthWrite: false,
       });
       const mesh = new Mesh(geo, mat);
+      mesh.userData.object = 'reflector';
       mesh.position.set((r.xMin + r.xMax) / 2, (r.yMin + r.yMax) / 2, r.z);
       this.geometryGroup.add(mesh);
       const border = new LineSegments(
@@ -570,6 +590,7 @@ export class Workbench {
         shininess: 40,
       });
       const mesh = new Mesh(geo, mat);
+      mesh.userData.object = 'led';
       mesh.position.set(ledX - 0.35, y, led.offsetZ);
       this.geometryGroup.add(mesh);
     }
@@ -578,7 +599,7 @@ export class Workbench {
     if (this.project.shading.length > 0 && this.settings.showShading) {
       const length = Math.min(this.project.shading.length, size.x);
       const geo = new PlaneGeometry(length, size.y);
-      const physical = this.project.shading.mode === 'physical';
+      const physical = this.project.shading.mode !== 'reference';
       const mat = new MeshBasicMaterial({
         color: palette.shading,
         transparent: true,
@@ -587,6 +608,7 @@ export class Workbench {
         depthWrite: false,
       });
       const mesh = new Mesh(geo, mat);
+      mesh.userData.object = 'shading';
       mesh.position.set(length / 2, 0, max.z + 0.01);
       mesh.renderOrder = 3;
       this.geometryGroup.add(mesh);
@@ -626,8 +648,16 @@ export class Workbench {
       p[d.vAxis] = (d.vMin + d.vMax) / 2;
       p[d.axis] = d.position;
       mesh.position.set(p[0], p[1], p[2]);
-      if (d.axis === 0) mesh.rotation.y = Math.PI / 2;
-      else if (d.axis === 1) mesh.rotation.x = Math.PI / 2;
+      mesh.userData.object = `detector:${d.id}`;
+      // Orient the plane with its u axis along detector-u, v along detector-v
+      // and its normal along the detector normal. (A single rotation about one
+      // world axis used to leave YZ detectors 30 mm tall along Z.)
+      const basis = new Matrix4().makeBasis(
+        axisVector(d.uAxis),
+        axisVector(d.vAxis),
+        axisVector(d.axis),
+      );
+      mesh.quaternion.setFromRotationMatrix(basis);
       mesh.renderOrder = 4;
       this.detectorGroup.add(mesh);
 
@@ -641,7 +671,7 @@ export class Workbench {
         }),
       );
       border.position.copy(mesh.position);
-      border.rotation.copy(mesh.rotation);
+      border.quaternion.copy(mesh.quaternion);
       border.renderOrder = 5;
       this.detectorGroup.add(border);
     }
@@ -714,7 +744,13 @@ export class Workbench {
     if (project.shading.length > 0) {
       this.labelGroup.add(
         this.makeLabel(
-          `Shading ${project.shading.length} mm · ${project.shading.mode === 'physical' ? 'Physical' : 'Reference'}`,
+          `Shading ${project.shading.length} mm · ${
+            project.shading.mode === 'reference'
+              ? 'Reference'
+              : project.shading.mode === 'reflecting'
+                ? 'Reflecting'
+                : 'Absorbing'
+          }`,
           new Vector3(project.shading.length / 2, scene.lgp.max.y - 1.2, scene.lgp.max.z + 0.9),
           palette.shading,
         ),
@@ -851,8 +887,26 @@ export class Workbench {
         best = { rayIndex: buffer.rayIndex[i], segmentIndex: i, dist };
       }
     }
-    return best ? { rayIndex: best.rayIndex, segmentIndex: best.segmentIndex } : null;
+    if (best) return { rayIndex: best.rayIndex, segmentIndex: best.segmentIndex };
+
+    // Object picking (Design workspace): closest tagged mesh under the pointer.
+    const ndc = new Vector2((x / width) * 2 - 1, -(y / height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const targets: import('three').Object3D[] = [];
+    this.geometryGroup.traverse((child) => {
+      if ((child as Mesh).isMesh && (child as Mesh).visible) targets.push(child);
+    });
+    this.detectorGroup.traverse((child) => {
+      if ((child as Mesh).isMesh && (child as Mesh).visible) targets.push(child);
+    });
+    const hits = this.raycaster.intersectObjects(targets, false);
+    const key = hits[0]?.object?.userData?.object as string | undefined;
+    return key ? { rayIndex: null, segmentIndex: null, object: String(key) } : null;
   }
+}
+
+function axisVector(axis: 0 | 1 | 2): Vector3 {
+  return axis === 0 ? new Vector3(1, 0, 0) : axis === 1 ? new Vector3(0, 1, 0) : new Vector3(0, 0, 1);
 }
 
 function distanceToSegment(px: number, py: number, x1: number, y1: number, x2: number, y2: number): number {

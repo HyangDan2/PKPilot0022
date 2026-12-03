@@ -94,17 +94,20 @@ describe('PHY-12 detector crossing', () => {
     expect(result.energy.accounted).toBeCloseTo(result.energy.initial, 9);
   });
 
-  it('reports the entrance-plane incident flux, above the coupled flux by the Fresnel loss', () => {
+  it('reports Fresnel-transmitted entrance power, never the pre-Fresnel incident flux', () => {
     const project = createDefaultProject();
     const result = trace(project, 3000).result;
     const entrance = detectorById(result, 'det-entrance');
     const flux = detectorPower(entrance);
-    // The entrance detector observes every forward crossing of X = 0 (incident
-    // flux). Coupled power is the transmitted part, so it is a few percent
-    // lower because of the Fresnel reflection at the entrance face.
-    expect(flux.forward).toBeGreaterThanOrEqual(result.energy.coupledPower);
-    expect(flux.forward / result.energy.coupledPower).toBeGreaterThan(1);
-    expect(flux.forward / result.energy.coupledPower).toBeLessThan(1.05);
+    // PHY-FIX-05: the entrance detector measures the transmitted power, so it
+    // matches the first-entry coupled power instead of exceeding it.
+    expect(result.energy.entrance.incident).toBeGreaterThan(result.energy.entrance.transmitted);
+    expect(flux.forward).toBeGreaterThan(0);
+    expect(flux.forward / result.energy.entrance.transmitted).toBeCloseTo(1, 6);
+    expect(result.energy.coupledPower).toBeCloseTo(result.energy.entrance.firstEntry, 9);
+    // Incident = reflected + transmitted at the entrance interface.
+    const e = result.energy.entrance;
+    expect(e.reflected + e.transmitted).toBeCloseTo(e.incident, 9);
   });
 
   it('applies the source-ID and classification filters', () => {
@@ -193,7 +196,7 @@ describe('WO-05 analysis KPIs', () => {
     expect(kpi.uniformity!.uniformity).toBeLessThanOrEqual(1);
     // The detector itself sits at the shading edge, where uniformity is lower.
     expect(kpi.detectorUniformity).not.toBeNull();
-    expect(kpi.detectorUniformity!.uniformity).toBeLessThan(kpi.uniformity!.uniformity);
+    expect(kpi.detectorUniformity!.uniformity!).toBeLessThan(kpi.uniformity!.uniformity!);
   });
 
   it('summarises every mandatory KPI without double counting coupling', () => {

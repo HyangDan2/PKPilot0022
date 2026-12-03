@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProjectFile } from '../engine/project';
 import type { RayPath, TraceBuffer } from '../engine/types';
 import { RAY_COLOR_MODES, RAY_COLOR_MODE_LABEL, type LegendSpec } from '../render/colors';
@@ -14,18 +14,23 @@ interface ViewportProps {
   buffer: TraceBuffer | null;
   selection: { path: RayPath; segmentIndex: number | null } | null;
   legend: LegendSpec;
-  onPick: (rayIndex: number | null, segmentIndex: number | null) => void;
+  onPick: (pick: { rayIndex: number | null; segmentIndex: number | null; object?: string } | null) => void;
   onInstance: (instance: Workbench | null) => void;
   status: string;
 }
 
-const PRESETS: Array<{ value: ViewSettings['preset']; label: string }> = [
+const VIEW_PRESETS: Array<{ value: ViewSettings['preset']; label: string }> = [
   { value: 'iso', label: 'Iso' },
   { value: 'top', label: 'Top' },
   { value: 'side', label: 'Side' },
   { value: 'front', label: 'Front' },
 ];
 
+/**
+ * 3D viewport with its own toolbar (WO-R1-RC2 WP-03 §3.4). Every view control
+ * lives here, never in the main toolbar: projection, presets, fit, section,
+ * ray visibility, transparency and ray colouring.
+ */
 export function Viewport({
   project,
   theme,
@@ -42,14 +47,15 @@ export function Viewport({
   const workbenchRef = useRef<Workbench | null>(null);
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
+  const [objectsOpen, setObjectsOpen] = useState(false);
 
   useEffect(() => {
     if (!hostRef.current) return;
     const workbench = new Workbench(hostRef.current, theme, project, view);
     workbenchRef.current = workbench;
     workbench.onPick((pick) => {
-      if (!pick) pickRef.current(null, null);
-      else pickRef.current(pick.rayIndex, pick.segmentIndex);
+      if (!pick) pickRef.current(null);
+      else pickRef.current(pick);
     });
     onInstance(workbench);
     return () => {
@@ -84,21 +90,8 @@ export function Viewport({
     <div className="viewport-wrap">
       <div className="viewport-host" ref={hostRef} />
 
-      <div className="vp-toolbar">
+      <div className="vp-toolbar" data-testid="viewport-toolbar">
         <div className="vp-group">
-          <div className="vp-seg">
-            {PRESETS.map((p) => (
-              <button
-                key={p.value}
-                type="button"
-                className={`vp-btn ${view.preset === p.value ? 'active' : ''}`}
-                onClick={() => setView({ preset: p.value })}
-                title={`${p.label} view`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
           <div className="vp-seg">
             <button
               type="button"
@@ -118,54 +111,24 @@ export function Viewport({
             </button>
           </div>
           <div className="vp-seg">
+            {VIEW_PRESETS.map((p) => (
+              <button
+                key={p.value}
+                type="button"
+                className={`vp-btn ${view.preset === p.value ? 'active' : ''}`}
+                onClick={() => setView({ preset: p.value })}
+                title={`${p.label} view`}
+              >
+                {p.label}
+              </button>
+            ))}
             <button
               type="button"
-              className={`vp-btn ${view.showGrid ? 'active' : ''}`}
-              onClick={() => setView({ showGrid: !view.showGrid })}
-              title="Grid"
+              className="vp-btn"
+              onClick={() => setView({ fitRequest: (view.fitRequest ?? 0) + 1 })}
+              title="Fit to geometry"
             >
-              Grid
-            </button>
-            <button
-              type="button"
-              className={`vp-btn ${view.showAxes ? 'active' : ''}`}
-              onClick={() => setView({ showAxes: !view.showAxes })}
-              title="Axes"
-            >
-              Axes
-            </button>
-            <button
-              type="button"
-              className={`vp-btn ${view.showRays ? 'active' : ''}`}
-              onClick={() => setView({ showRays: !view.showRays })}
-              title="Ray visibility"
-            >
-              Rays
-            </button>
-            <button
-              type="button"
-              className={`vp-btn ${view.showReflector ? 'active' : ''}`}
-              onClick={() => setView({ showReflector: !view.showReflector })}
-              title="Reflector visibility"
-            >
-              Refl
-            </button>
-            <button
-              type="button"
-              className={`vp-btn ${view.showLgp ? 'active' : ''}`}
-              onClick={() => setView({ showLgp: !view.showLgp })}
-              title="LGP transparency / visibility"
-            >
-              LGP
-            </button>
-            <button
-              type="button"
-              className={`vp-btn ${view.showDetectors ? 'active' : ''}`}
-              onClick={() => setView({ showDetectors: !view.showDetectors })}
-              title="Detector visibility"
-              data-testid="toggle-detectors"
-            >
-              Det
+              Fit
             </button>
           </div>
           <div className="vp-seg">
@@ -193,19 +156,31 @@ export function Viewport({
               </label>
             )}
           </div>
-          <button
-            type="button"
-            className="vp-btn"
-            onClick={() => setView({ fitRequest: (view.fitRequest ?? 0) + 1 })}
-            title="Fit to geometry"
-          >
-            Fit
-          </button>
+          <div className="vp-seg">
+            <button
+              type="button"
+              className={`vp-btn ${view.showRays ? 'active' : ''}`}
+              onClick={() => setView({ showRays: !view.showRays })}
+              title="Ray visibility"
+              data-testid="toggle-rays"
+            >
+              Rays
+            </button>
+            <button
+              type="button"
+              className={`vp-btn ${objectsOpen ? 'active' : ''}`}
+              onClick={() => setObjectsOpen((v) => !v)}
+              aria-expanded={objectsOpen}
+              title="Object visibility"
+            >
+              Objects ▾
+            </button>
+          </div>
         </div>
 
         <div className="vp-group vp-sliders">
-          <label className="vp-slider" title="LGP 투명도">
-            <span>LGP</span>
+          <label className="vp-slider" title="Object transparency (LGP)">
+            <span>Transp.</span>
             <input
               type="range"
               min={0}
@@ -215,7 +190,7 @@ export function Viewport({
               onChange={(e) => setView({ lgpOpacity: Number(e.target.value) })}
             />
           </label>
-          <label className="vp-slider" title="광선 투명도">
+          <label className="vp-slider" title="Ray opacity">
             <span>Ray</span>
             <input
               type="range"
@@ -241,7 +216,8 @@ export function Viewport({
           <select
             className="vp-select"
             value={view.colorMode}
-            aria-label="광선 색상 모드"
+            aria-label="Ray colouring"
+            title="Ray colouring"
             onChange={(e) => setView({ colorMode: e.target.value as ViewSettings['colorMode'] })}
             data-testid="color-mode"
           >
@@ -252,10 +228,37 @@ export function Viewport({
             ))}
           </select>
         </div>
+
+        {objectsOpen && (
+          <div className="vp-pop" role="menu">
+            {(
+              [
+                ['showLgp', 'LGP'],
+                ['showReflector', 'Reflector'],
+                ['showShading', 'Shading'],
+                ['showDetectors', 'Detectors'],
+                ['showGrid', 'Grid'],
+                ['showAxes', 'Axes'],
+                ['showLabels', 'Labels'],
+              ] as Array<[keyof ViewSettings, string]>
+            ).map(([key, label]) => (
+              <button
+                key={String(key)}
+                type="button"
+                className={`vp-pop-item ${view[key] ? 'on' : ''}`}
+                onClick={() => setView({ [key]: !view[key] } as Partial<ViewSettings>)}
+                data-testid={key === 'showDetectors' ? 'toggle-detectors' : undefined}
+              >
+                <span className="vp-check">{view[key] ? '✓' : ''}</span>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       <div className="vp-chip">{status}</div>
-      <div className="vp-hint">드래그 회전 · 휠 줌 · 우클릭 팬 · 광선 클릭 선택</div>
+      <div className="vp-hint">드래그 회전 · 휠 줌 · 우클릭 팬 · 광선/객체 클릭 선택</div>
       <div className="vp-legend">
         <Legend spec={legend} />
       </div>

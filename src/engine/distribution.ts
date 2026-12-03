@@ -1,4 +1,5 @@
 import type { DistributionConfig, CustomDistributionSample, DistributionKind } from './project';
+import { distributionAngles } from './project';
 import { anglesFromDirection, clamp, DEG, RAD, vec3 } from './vec3';
 import type { Vec3 } from './types';
 
@@ -41,6 +42,42 @@ export interface CustomValidation {
   missingCells: number;
   outOfRange: number;
   negativeOrNaN: number;
+}
+
+export interface HvAngles {
+  halfH: number;
+  halfV: number;
+  cutoffH: number;
+  cutoffV: number;
+  legacy: boolean;
+}
+
+/** Effective H/V angles of a distribution (see project.distributionAngles). */
+export const hvAngles = (spec: DistributionConfig): HvAngles => distributionAngles(spec);
+
+/**
+ * PHY-FIX-04 — 1-D axis profile used by the separable H/V model.
+ *
+ *   f(angle) = cos^m(angle) inside the cut-off, 0 outside
+ *   m = 1 for Lambertian, log(0.5)/log(cos(half)) for Generalized Lambertian,
+ *   0 for uniform.
+ *
+ * The 3-D distribution is I(theta, phi) = f_H(theta) · f_V(phi) and is
+ * normalised over the full solid angle by `distributionFluxIntegral`, so an
+ * asymmetric H/V beam keeps the same total optical power as any other setting.
+ */
+export function axisProfile(
+  kind: DistributionKind,
+  halfDeg: number,
+  cutoffDeg: number,
+  angleDeg: number,
+): number {
+  const a = Math.abs(angleDeg);
+  const cut = clamp(cutoffDeg, 0.01, 90);
+  if (a >= cut) return 0;
+  if (kind === 'uniform') return 1;
+  const m = kind === 'lambertian' ? 1 : halfAngleToExponent(halfDeg);
+  return Math.pow(Math.max(0, Math.cos(Math.min(90, a) * DEG)), m);
 }
 
 export function halfAngleToExponent(halfIntensityAngleDeg: number): number {
@@ -90,6 +127,14 @@ export function intensityAt(spec: DistributionConfig, thetaDeg: number, phiDeg: 
     const grid = customGridCached(spec.custom);
     return grid ? bilinearIntensity(grid, thetaDeg, phiDeg) : 0;
   }
+  const hv = hvAngles(spec);
+  if (!hv.legacy) {
+    // RC2 separable model: independent H (pitch) and V (thickness) profiles.
+    return (
+      axisProfile(spec.kind, hv.halfH, hv.cutoffH, thetaDeg) *
+      axisProfile(spec.kind, hv.halfV, hv.cutoffV, phiDeg)
+    );
+  }
   if (spec.axis === 'horizontal') {
     const base = profile(spec.kind, spec.halfIntensityAngleDeg, effectiveCutoff(spec), thetaDeg);
     // Lambertian fall-out in elevation keeps the profile physically integrable.
@@ -128,10 +173,63 @@ export function normalizedIntensity(spec: DistributionConfig, thetaDeg: number, 
   return intensityAt(spec, thetaDeg, phiDeg) / z;
 }
 
+/**
+ * Inverse-CDF table for one separable axis (PHY-FIX-04 sampling).
+ * The table integrates the axis profile together with its solid-angle weight:
+ * theta carries d(theta), phi carries cos(phi) d(phi).
+ */
+interface AxisCdf {
+  step: number;
+  lo: number;
+  cdf: Float32Array;
+  /** Normalising integral of the weighted axis profile. */
+  total: number;
+}
+
+const axisCdfCache = new Map<string, AxisCdf | null>();
+
+function axisCdf(kind: DistributionKind, halfDeg: number, cutoffDeg: number, weightCos: boolean): AxisCdf | null {
+  const key = `${kind}|${halfDeg}|${cutoffDeg}|${weightCos ? 'cos' : 'flat'}`;
+  const hit = axisCdfCache.get(key);
+  if (hit !== undefined) return hit;
+  const cut = clamp(cutoffDeg, 0.01, 90);
+  const step = 0.25;
+  const n = Math.ceil((2 * cut) / step);
+  const cdf = new Float32Array(n + 1);
+  let acc = 0;
+  for (let i = 0; i < n; i++) {
+    const a = -cut + (i + 0.5) * step;
+    const w = axisProfile(kind, halfDeg, cut, a) * (weightCos ? Math.max(0, Math.cos(a * DEG)) : 1);
+    acc += w * step * DEG;
+    cdf[i + 1] = acc;
+  }
+  const out: AxisCdf | null = acc > 0 ? { step, lo: -cut, cdf, total: acc } : null;
+  if (axisCdfCache.size > 64) axisCdfCache.clear();
+  axisCdfCache.set(key, out);
+  return out;
+}
+
+function sampleAxis(table: AxisCdf, u: number): number {
+  const target = u * table.total;
+  const { cdf, step, lo } = table;
+  let loIdx = 0;
+  let hiIdx = cdf.length - 1;
+  while (hiIdx - loIdx > 1) {
+    const mid = (loIdx + hiIdx) >> 1;
+    if (cdf[mid] <= target) loIdx = mid;
+    else hiIdx = mid;
+  }
+  const span = cdf[hiIdx] - cdf[loIdx];
+  const frac = span > 0 ? (target - cdf[loIdx]) / span : 0;
+  return lo + (loIdx + frac + 0.5) * step;
+}
+
 export interface DistributionSummary {
   kind: DistributionKind;
   halfIntensityAngleDeg: number;
   cutoffAngleDeg: number;
+  horizontalHalfAngleDeg: number;
+  verticalHalfAngleDeg: number;
   exponent: number;
   fluxIntegral: number;
   peakIntensity: number;
@@ -155,8 +253,9 @@ export function summarizeDistribution(spec: DistributionConfig): DistributionSum
 function summarizeDistributionUncached(spec: DistributionConfig): DistributionSummary {
   const flux = distributionFluxIntegral(spec);
   const peak = spec.kind === 'custom' ? customPeak(spec.custom) : intensityAt(spec, 0, 0);
-  const half = spec.halfIntensityAngleDeg;
-  const cutoff = effectiveCutoff(spec);
+  const hv = hvAngles(spec);
+  const half = hv.legacy ? spec.halfIntensityAngleDeg : hv.halfH;
+  const cutoff = hv.legacy ? effectiveCutoff(spec) : Math.max(hv.cutoffH, hv.cutoffV);
   let inside = 0;
   const step = 1;
   const evaluate = makeIntensityEvaluator(spec);
@@ -172,6 +271,8 @@ function summarizeDistributionUncached(spec: DistributionConfig): DistributionSu
     kind: spec.kind,
     halfIntensityAngleDeg: half,
     cutoffAngleDeg: cutoff,
+    horizontalHalfAngleDeg: hv.halfH,
+    verticalHalfAngleDeg: hv.halfV,
     exponent: spec.kind === 'generalized-lambertian' ? halfAngleToExponent(half) : spec.kind === 'lambertian' ? 1 : 0,
     fluxIntegral: flux,
     peakIntensity: peak,
@@ -198,6 +299,17 @@ export function sampleDirection(spec: DistributionConfig, rng: () => number): Sa
     const thetaDeg = clamp(grid.thetas[i] + (rng() - 0.5) * dTheta, grid.thetas[0], grid.thetas[grid.thetas.length - 1]);
     const phiDeg = clamp(grid.phis[j] + (rng() - 0.5) * dPhi, grid.phis[0], grid.phis[grid.phis.length - 1]);
     return { thetaDeg, phiDeg, intensity: bilinearIntensity(grid, thetaDeg, phiDeg) };
+  }
+
+  const hv = hvAngles(spec);
+  if (!hv.legacy) {
+    // Separable H/V sampling: theta ~ f_H(theta), phi ~ f_V(phi) cos(phi).
+    const tableH = axisCdf(spec.kind, hv.halfH, hv.cutoffH, false);
+    const tableV = axisCdf(spec.kind, hv.halfV, hv.cutoffV, true);
+    if (!tableH || !tableV) return { thetaDeg: 0, phiDeg: 0, intensity: 0 };
+    const thetaDeg = sampleAxis(tableH, rng());
+    const phiDeg = sampleAxis(tableV, rng());
+    return { thetaDeg, phiDeg, intensity: intensityAt(spec, thetaDeg, phiDeg) };
   }
 
   if (spec.axis === 'both') {

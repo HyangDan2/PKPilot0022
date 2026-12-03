@@ -82,17 +82,52 @@ export interface XScanGrid {
   bins: number;
   yMin: number;
   yMax: number;
-  /** Forward power crossing each station (station * bins + bin), W. */
+  zMin: number;
+  zMax: number;
+  /**
+   * Forward power crossing each station (station * bins + bin), W.
+   * PHY-FIX-02: only LGP-internal propagation segments are booked here; light
+   * that travels outside the light guide is kept in `externalForward`. 
+   */
   forward: Float32Array;
   /** Backward (−X) power crossing each station, W. */
   backward: Float32Array;
-  /** Crossing count per station/bin. */
+  /** Crossing count per station/bin (LGP-internal only). */
   count: Uint32Array;
+  /** LGP-external X-direction flux — separate measurement, never guided. */
+  externalForward: number;
+  externalBackward: number;
+  externalCount: number;
 }
 
 export interface DetectionResult {
   detectors: DetectorGrid[];
   xScan: XScanGrid;
+  /** Entrance-detector bookkeeping set by the tracer (PHY-FIX-05). */
+  entrance?: EntranceAccounting;
+  /**
+   * ADD-02 — ray-count convergence of the ROI-end uniformity: the same figure
+   * evaluated on the first half of the rays vs the complete run. Set by the
+   * chunked worker; null for single-shot runs.
+   */
+  convergence?: {
+    halfUniformity: number | null;
+    fullUniformity: number | null;
+    delta: number | null;
+  };
+}
+
+export interface EntranceAccounting {
+  /** Power incident on the entrance plane (W). */
+  incident: number;
+  /** Power reflected by the entrance interface (Fresnel, W). */
+  reflected: number;
+  /** Power transmitted into the LGP (W). */
+  transmitted: number;
+  /** Part of `transmitted` from the first entry of each ray (W). */
+  firstEntry: number;
+  /** Part of `transmitted` from re-entry after leaving the LGP (W). */
+  reEntry: number;
 }
 
 const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const;
@@ -253,7 +288,7 @@ export function createDetectorGrid(d: ResolvedDetector): DetectorGrid {
 
 /** Create the empty X-scan grid for a project. */
 export function createXScan(project: ProjectFile): XScanGrid {
-  const { length: L, width: W } = project.geometry.lgp;
+  const { length: L, width: W, thickness: T } = project.geometry.lgp;
   const stations = clampInt(project.analysis.xScanStations, 4, 400);
   const bins = clampInt(project.analysis.xScanBins, 4, 256);
   return {
@@ -263,9 +298,14 @@ export function createXScan(project: ProjectFile): XScanGrid {
     bins,
     yMin: -W / 2,
     yMax: W / 2,
+    zMin: -T / 2,
+    zMax: T / 2,
     forward: new Float32Array(stations * bins),
     backward: new Float32Array(stations * bins),
     count: new Uint32Array(stations * bins),
+    externalForward: 0,
+    externalBackward: 0,
+    externalCount: 0,
   };
 }
 
@@ -296,9 +336,8 @@ export class DetectorRecorder {
   private logBackward = new Float64Array(logCapacity());
   private logCount = 0;
   private sourceId = -1;
-  private sourceAllowed = true;
   private readonly alphaBulk: number;
-  private readonly bulkAbsorption: boolean;
+  private readonly bulkAbsorption: boolean;  
 
   constructor(project: ProjectFile) {
     this.runtime = resolveDetectors(project).filter((d) => d.enabled);
@@ -313,19 +352,16 @@ export class DetectorRecorder {
   beginRay(sourceId: number): void {
     this.logCount = 0;
     this.sourceId = sourceId;
-    this.sourceAllowed = true;
-    for (let i = 0; i < this.runtime.length; i++) {
-      const filter = this.runtime[i].sourceFilter;
-      if (filter && !filter.has(sourceId)) {
-        this.sourceAllowed = false;
-        break;
-      }
-    }
   }
 
   /**
    * Observe one propagation segment (start -> end). `power` is the power at the
    * start of the segment; `lengthMm` its geometric length.
+   *
+   * PHY-FIX-03: every detector applies its own Source-ID and Ray-Classification
+   * filter independently. No detector's filter can suppress another detector's
+   * measurement, because the decision is taken per detector here and again in
+   * `endRay`, never once per ray.
    */
   segment(
     ax: number,
@@ -337,23 +373,29 @@ export class DetectorRecorder {
     power: number,
     lengthMm: number,
     inLgp: boolean,
+    passage?: { transmittedPower?: number; isFirstEntry?: boolean },
   ): void {
     const absorb = inLgp && this.bulkAbsorption;
-    if (this.sourceAllowed) {
+    {
       const runtime = this.runtime;
       for (let di = 0; di < runtime.length; di++) {
         const d = runtime[di];
+        // Per-detector source filter (ADD-01 / PHY-FIX-03).
+        if (d.sourceFilter && !d.sourceFilter.has(this.sourceId)) continue;
         const a = d.axis === 0 ? ax : d.axis === 1 ? ay : az;
         const b = d.axis === 0 ? bx : d.axis === 1 ? by : bz;
         const pos = d.position;
+        // Tolerance: an intersection computed on the plane can land at pos−1e-16.
+        const eps = 1e-9;
         let forward: boolean;
-        if (a < pos && b >= pos) forward = true;
-        else if (a > pos && b <= pos) forward = false;
+        if (a < pos - eps && b >= pos - eps) forward = true;
+        else if (a > pos + eps && b <= pos + eps) forward = false;
         else continue;
         const denom = b - a;
         if (denom > -1e-15 && denom < 1e-15) continue;
-        const t = (pos - a) / denom;
-        if (t < 0 || t > 1) continue;
+        const tRaw = (pos - a) / denom;
+        if (tRaw < -1e-9 || tRaw > 1 + 1e-9) continue;
+        const t = Math.min(1, Math.max(0, tRaw));
         const u = (d.uAxis === 0 ? ax : d.uAxis === 1 ? ay : az) +
           ((d.uAxis === 0 ? bx : d.uAxis === 1 ? by : bz) -
             (d.uAxis === 0 ? ax : d.uAxis === 1 ? ay : az)) * t;
@@ -364,7 +406,12 @@ export class DetectorRecorder {
         const iu = Math.min(d.nu - 1, Math.max(0, ((u - d.uMin) * d.uScale) | 0));
         const iv = Math.min(d.nv - 1, Math.max(0, ((v - d.vMin) * d.vScale) | 0));
         const cell = iv * d.nu + iu;
-        const crossingPower = absorb ? power * Math.exp(-this.alphaBulk * lengthMm * t) : power;
+        let crossingPower = absorb ? power * Math.exp(-this.alphaBulk * lengthMm * t) : power;
+        if (d.type === 'entrance' && forward && passage?.transmittedPower != null) {
+          // PHY-FIX-05: the entrance detector measures the power that actually
+          // crosses the interface (Fresnel transmitted), not the incident power.
+          crossingPower = passage.transmittedPower;
+        }
         if (this.logCount >= this.logDetector.length) this.growLog();
         const k = this.logCount++;
         this.logDetector[k] = di;
@@ -380,6 +427,9 @@ export class DetectorRecorder {
     }
 
     // ---- virtual X-scan (guides the mixing distance / X profiles) ----------
+    // PHY-FIX-02: only LGP-internal propagation is booked as guided flux. An
+    // air path outside the light guide is counted in the separate external
+    // buckets, so it can never influence the internal X-scan or mixing distance.
     const scan = this.result.xScan;
     if (scan.stations > 0 && bx !== ax) {
       const x0 = ax;
@@ -390,7 +440,13 @@ export class DetectorRecorder {
       // Station centres are xMin + (s + 0.5) * step.
       const first = Math.max(0, Math.floor((lo - scan.xMin) / step - 0.5) + 1);
       const last = Math.min(scan.stations - 1, Math.floor((hi - scan.xMin) / step - 0.5));
-      if (last >= first) {
+      if (last >= first && !inLgp) {
+        // External air path: measured separately, excluded from guided power.
+        const share = absorb ? power * Math.exp(-this.alphaBulk * lengthMm) : power;
+        if (x1 > x0) scan.externalForward += share;
+        else scan.externalBackward += share;
+        scan.externalCount += 1;
+      } else if (last >= first) {
         const y0 = ay;
         const dy = by - ay;
         const dx = x1 - x0;
@@ -407,7 +463,11 @@ export class DetectorRecorder {
           if (forward ? xs <= x0 || xs > x1 : xs < x1 || xs >= x0) continue;
           const t = (xs - x0) / dx;
           const y = y0 + dy * t;
+          const z = az + (bz - az) * t;
           if (y < yMin || y > scan.yMax) continue;
+          // A segment that is nominally inside the LGP can still leave it in Z
+          // or Y; such a share is external leakage, not guided flux.
+          if (z < scan.zMin || z > scan.zMax) continue;
           const ib = Math.min(bins - 1, Math.max(0, ((y - yMin) * yScale) | 0));
           const idx = s * bins + ib;
           const share = absorb ? power * Math.exp(-this.alphaBulk * lengthMm * t) : power;
@@ -419,12 +479,19 @@ export class DetectorRecorder {
     }
   }
 
-  /** Commit the buffered detector crossings for one finished ray. */
+  /**
+   * Commit the buffered detector crossings for one finished ray.
+   *
+   * The filter used here is the *final classification of the emitted ray*, never
+   * the classification of an intermediate branch (PHY-FIX-03). Branch paths are
+   * not re-labelled and branch classifications are not mixed into the filter.
+   */
   endRay(classification: RayClassification): void {
     if (this.sourceId < 0) return;
     for (let k = 0; k < this.logCount; k++) {
       const di = this.logDetector[k];
       const d = this.runtime[di];
+      // Independent, per-detector filters.
       if (d.classificationFilter && !d.classificationFilter.has(classification)) continue;
       if (d.sourceFilter && !d.sourceFilter.has(this.sourceId)) continue;
       const grid = this.result.detectors[di];
@@ -472,6 +539,23 @@ export function mergeDetection(target: DetectionResult, source: DetectionResult)
     target.xScan.forward[c] += source.xScan.forward[c];
     target.xScan.backward[c] += source.xScan.backward[c];
     target.xScan.count[c] += source.xScan.count[c];
+  }
+  target.xScan.externalForward += source.xScan.externalForward;
+  target.xScan.externalBackward += source.xScan.externalBackward;
+  target.xScan.externalCount += source.xScan.externalCount;
+  if (source.entrance) {
+    const t = (target.entrance ??= {
+      incident: 0,
+      reflected: 0,
+      transmitted: 0,
+      firstEntry: 0,
+      reEntry: 0,
+    });
+    t.incident += source.entrance.incident;
+    t.reflected += source.entrance.reflected;
+    t.transmitted += source.entrance.transmitted;
+    t.firstEntry += source.entrance.firstEntry;
+    t.reEntry += source.entrance.reEntry;
   }
 }
 

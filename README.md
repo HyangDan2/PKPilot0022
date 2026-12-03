@@ -10,12 +10,27 @@ LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이�
 | --- | --- |
 | Project ID | PKPilot0022 |
 | Engine | GEISLI Engine v1.0 |
-| Release (this branch) | **R1.0.0-rc.1 — P0 ~ P6 구현 완료 (Release Candidate)** |
-| Branch | `feat/r1-optical-workbench` |
+| Release (this branch) | **R1.0.0-rc.2 — WO-R1-RC2 + Addendum Rev.1 (Release Candidate)** |
+| Branch | `fix/r1-rc2-qualification` (base: `feat/r1-optical-workbench`) |
 | Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest |
 | Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`) |
 
 ---
+
+## RC2 highlights
+
+- **4 Workspaces** — Design · Trace · Analysis · Sweep (하나의 Global Toolbar: Run/Cancel · Export · Theme).
+  Workspace 전환은 프로젝트·결과를 초기화하거나 재실행하지 않습니다.
+- **Design** Model Tree + 최대화 Viewport + 선택 시에만 열리는 Property Drawer.
+- **Trace** Single/Fan/Distribution Context Controls, 광선 선택 시에만 Ray Inspector.
+- **Analysis** 판단 KPI 4종(Coupling · Shading-edge Uniformity · Mixing Distance · Guided Power) +
+  Detector Heatmap/Profile/Y-Profile/X-Charts, 상세 KPI는 접이식 영역.
+- **Sweep** 1D/2D, Case별 Sampling Confidence, 유효 Case만 Ranking·Best Case.
+- **물리 교정** PHY-FIX-01~06 + ADD-01~05 — Zero-power Bin 포함 Uniformity, LGP 내부 X-scan,
+  Detector별 필터 격리, 독립 H/V 배광(Schema 1.1.0 + RC1 Migration), Entrance Fresnel Accounting,
+  불투명 Shading 경계, 결과 수명주기(Revision + Config Hash + Run ID + Status).
+
+검증: `npm test` 128 tests · `npm run e2e` 34/34 · `docs/PHYSICS-VERIFICATION.md`, `docs/RELEASE-NOTES.md`.
 
 ## Quick start
 

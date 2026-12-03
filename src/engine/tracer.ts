@@ -6,7 +6,7 @@ import { buildScene, intersectScene } from './geometry';
 import { mulberry32, mixSeed } from './emission';
 import type { EmittedRay } from './emission';
 import { beerLambert, dielectricInteraction, sampleLambertian } from './optics';
-import { activeLed, activeReflector } from './project';
+import { activeLed, activeReflector, activeShading } from './project';
 import type { ProjectFile } from './project';
 import type {
   EnergyReport,
@@ -55,7 +55,12 @@ interface OpticalModel {
   alphaBulk: number;
   bulkAbsorption: boolean;
   reflector: { reflectance: number; specularRatio: number } | null;
-  shading: { absorptance: number } | null;
+  /** PHY-FIX-06 — explicit optical meaning of the shading boundary. */
+  shading: {
+    mode: 'absorbing' | 'reflecting';
+    absorptance: number;
+    reflectance: number;
+  } | null;
   eps: number;
   minPowerAbs: number;
   minPowerFraction: number;
@@ -297,6 +302,11 @@ interface BranchEnergy {
   coupledDirectPower: number;
   coupledReflectorPower: number;
   reflectorPower: number;
+  entranceIncident: number;
+  entranceReflected: number;
+  entranceTransmitted: number;
+  entranceFirstEntry: number;
+  entranceReEntry: number;
 }
 
 function traceEmittedRay(
@@ -328,6 +338,11 @@ function traceEmittedRay(
     coupledDirectPower: 0,
     coupledReflectorPower: 0,
     reflectorPower: 0,
+    entranceIncident: 0,
+    entranceReflected: 0,
+    entranceTransmitted: 0,
+    entranceFirstEntry: 0,
+    entranceReEntry: 0,
   };
 
   const account = (o: BranchOutcome): void => {
@@ -449,21 +464,45 @@ function traceEmittedRay(
       const segPathStart = s.pathLength;
       s.pathLength += hit.t;
 
-      // ---- Physical shading absorber ---------------------------------------
+      // ---- Physical shading boundary (PHY-FIX-06) ---------------------------
+      //   absorbing  : T = 0, A = absorptance, R = 1 − A  (specular back into LGP)
+      //   reflecting : T = 0, R = reflectance, A = 1 − R
+      // Residual power never passes through the opaque boundary in its old
+      // direction; energy is conserved exactly by A + R = 1.
       if (surf.id === SURFACE_ID.SHADING_ABSORBER) {
-        const absorbed = incidentPower * (model.shading?.absorptance ?? 1);
-        const remaining = incidentPower - absorbed;
+        const shading = model.shading;
+        const absorbFraction = shading
+          ? shading.mode === 'reflecting'
+            ? 1 - shading.reflectance
+            : shading.absorptance
+          : 1;
+        const reflectFraction = Math.max(0, Math.min(1, 1 - absorbFraction));
+        const absorbed = incidentPower * absorbFraction;
+        const reflected = incidentPower * reflectFraction;
         absorbedPower += absorbed;
+        // Reflect back into the medium the ray came from (specular about the
+        // surface plane); never continue along the incoming direction.
+        const facing =
+          s.dx * surf.normal.x + s.dy * surf.normal.y + s.dz * surf.normal.z > 0
+            ? { x: -surf.normal.x, y: -surf.normal.y, z: -surf.normal.z }
+            : surf.normal;
+        const reflDir = {
+          x: s.dx - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.x,
+          y: s.dy - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.y,
+          z: s.dz - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.z,
+        };
         builder.push(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
           rayIndex, surf.id, segStartPower, segPathStart,
-          emissionAngleDeg, ray.sourceId, 'absorption', 'absorbed',
+          emissionAngleDeg, ray.sourceId,
+          reflectFraction > 0 ? 'specular-reflect' : 'absorption', 'absorbed',
         );
         pushDetail(
           detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
-          segStartPower, incidentPower, 0, 0, absorbed, incidentAngleDeg,
-          null, null, s.medium === 'lgp' ? model.nLgp : 1,
-          s.medium === 'lgp' ? 1 : model.nLgp, null, 'absorption',
+          segStartPower, incidentPower, reflected, 0, absorbed, incidentAngleDeg,
+          null, incidentAngleDeg, s.medium === 'lgp' ? model.nLgp : 1,
+          s.medium === 'lgp' ? model.nLgp : 1, null,
+          reflectFraction > 0 ? 'specular-reflect' : 'absorption',
           s.branch,
         );
         recorder?.segment(
@@ -471,17 +510,20 @@ function traceEmittedRay(
           segStartPower, hit.t, s.medium === 'lgp',
         );
         segmentCount++;
-        s.px = hit.point.x + s.dx * model.eps;
-        s.py = hit.point.y + s.dy * model.eps;
-        s.pz = hit.point.z + s.dz * model.eps;
         s.lastSurfaceId = surf.id;
         s.bounce++;
-        if (remaining <= minPower) {
-          if (remaining > 0) residualPower += remaining;
+        if (reflected <= minPower) {
+          if (reflected > 0) residualPower += reflected;
           branchOutcome = finish(s, 'absorbed', surf.id, 0);
           break;
         }
-        s.power = remaining;
+        s.px = hit.point.x + reflDir.x * model.eps;
+        s.py = hit.point.y + reflDir.y * model.eps;
+        s.pz = hit.point.z + reflDir.z * model.eps;
+        s.dx = reflDir.x;
+        s.dy = reflDir.y;
+        s.dz = reflDir.z;
+        s.power = reflected;
         continue;
       }
 
@@ -587,6 +629,9 @@ function traceEmittedRay(
       );
       const reflectedPower = incidentPower * inter.reflectance;
       const transmittedPower = inter.tir ? 0 : incidentPower * inter.transmittance;
+      const enterLgp = !inside && inter.refracted !== null;
+      const isEntranceCrossing = enterLgp && surf.id === SURFACE_ID.LGP_ENTRANCE;
+      const isFirstEntry = isEntranceCrossing && !s.enteredLgp;
 
       let interaction: InteractionType;
       if (inter.tir) interaction = 'tir';
@@ -609,6 +654,7 @@ function traceEmittedRay(
       recorder?.segment(
         s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
         segStartPower, hit.t, s.medium === 'lgp',
+        isEntranceCrossing ? { transmittedPower, isFirstEntry } : undefined,
       );
       segmentCount++;
 
@@ -616,11 +662,21 @@ function traceEmittedRay(
       const seedNext = mixSeed(s.seed, bounce, 0xd3f1);
       const nextInternal = s.internalReflections + (inside && !inter.tir ? 1 : 0);
       const nextTir = s.tirCount + (inter.tir ? 1 : 0);
-      const enterLgp = !inside && inter.refracted !== null;
-      if (enterLgp && surf.id === SURFACE_ID.LGP_ENTRANCE) {
-        branchEnergy.coupledPower += transmittedPower;
-        if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
-        else branchEnergy.coupledDirectPower += transmittedPower;
+      if (isEntranceCrossing) {
+        // PHY-FIX-05 — incidence, Fresnel reflection and transmission are
+        // booked separately. Coupling efficiency uses the FIRST entry only;
+        // a later re-entry is reported but never counted twice.
+        branchEnergy.entranceIncident += incidentPower;
+        branchEnergy.entranceReflected += reflectedPower;
+        branchEnergy.entranceTransmitted += transmittedPower;
+        if (isFirstEntry) {
+          branchEnergy.entranceFirstEntry += transmittedPower;
+          branchEnergy.coupledPower += transmittedPower;
+          if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
+          else branchEnergy.coupledDirectPower += transmittedPower;
+        } else {
+          branchEnergy.entranceReEntry += transmittedPower;
+        }
       }
 
       const transmitDominant = transmittedPower > reflectedPower && inter.refracted !== null;
@@ -718,7 +774,13 @@ function buildOpticalModel(project: ProjectFile, options: TraceOptions): Optical
         ? { reflectance: reflector.reflectance, specularRatio: reflector.specularRatio }
         : null,
     shading:
-      project.shading.mode === 'physical' ? { absorptance: project.shading.absorptance } : null,
+      activeShading(project).mode === 'reference'
+        ? null
+        : {
+            mode: activeShading(project).mode as 'absorbing' | 'reflecting',
+            absorptance: activeShading(project).absorptance,
+            reflectance: activeShading(project).reflectance,
+          },
     eps: NUMERIC.SELF_INTERSECTION_EPS,
     minPowerAbs: options.minPowerAbs ?? project.simulation.minPowerAbs ?? NUMERIC.MIN_POWER_ABS,
     minPowerFraction:
@@ -765,6 +827,11 @@ export function traceRays(
   let coupledDirectPower = 0;
   let coupledReflectorPower = 0;
   let reflectorPower = 0;
+  let entranceIncident = 0;
+  let entranceReflected = 0;
+  let entranceTransmitted = 0;
+  let entranceFirstEntry = 0;
+  let entranceReEntry = 0;
   const recorder = new DetectorRecorder(project);
   let cancelled = false;
   let processed = 0;
@@ -813,6 +880,11 @@ export function traceRays(
     coupledDirectPower += branchEnergy.coupledDirectPower;
     coupledReflectorPower += branchEnergy.coupledReflectorPower;
     reflectorPower += branchEnergy.reflectorPower;
+    entranceIncident += branchEnergy.entranceIncident;
+    entranceReflected += branchEnergy.entranceReflected;
+    entranceTransmitted += branchEnergy.entranceTransmitted;
+    entranceFirstEntry += branchEnergy.entranceFirstEntry;
+    entranceReEntry += branchEnergy.entranceReEntry;
     sideLeakage += branchEnergy.sideLeakage;
     absorbedTerminal += branchEnergy.absorbedTerminal;
     terminatedPower += branchEnergy.terminatedPower;
@@ -857,6 +929,13 @@ export function traceRays(
   const balanceError = initial - accounted;
   const energy: EnergyReport = {
     initial,
+    entrance: {
+      incident: entranceIncident,
+      reflected: entranceReflected,
+      transmitted: entranceTransmitted,
+      firstEntry: entranceFirstEntry,
+      reEntry: entranceReEntry,
+    },
     coupledPower,
     coupledDirectPower,
     coupledReflectorPower,
@@ -883,12 +962,20 @@ export function traceRays(
     raysPerSecond: elapsedMs > 0 ? (processed * 1000) / elapsedMs : 0,
     segments: segmentsTotal,
   };
+  const detection = recorder.result as DetectionResult;
+  detection.entrance = {
+    incident: entranceIncident,
+    reflected: entranceReflected,
+    transmitted: entranceTransmitted,
+    firstEntry: entranceFirstEntry,
+    reEntry: entranceReEntry,
+  };
   const result: TraceResult = {
     energy,
     summary,
     stats,
     buffer: builder.finalize(),
-    detection: recorder.result as DetectionResult,
+    detection,
   };
   if (cancelled) result.summary.rays = processed;
   return { result, detailRays };

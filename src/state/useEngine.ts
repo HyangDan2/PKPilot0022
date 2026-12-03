@@ -3,6 +3,7 @@ import { createFanRays, createSingleRay } from '../engine/emission';
 import type { ProjectFile } from '../engine/project';
 import type { SweepConfig, SweepResult } from '../engine/sweep';
 import type { DistributionRunConfig, FanRayConfig, SingleRayConfig } from './types';
+import type { JobMeta } from '../worker/protocol';
 
 export interface JobResult {
   result: import('../engine/types').TraceResult;
@@ -29,6 +30,9 @@ export function useEngineWorker() {
   const pendingRef = useRef(new Map<number, Pending>());
   const seqRef = useRef(0);
   const activeRef = useRef<number | null>(null);
+  // ADD-03: messages from a superseded run are ignored, even if the worker
+  // finishes after the cancel or after a newer run started.
+  const activeRunRef = useRef<string | null>(null);
   const [progress, setProgress] = useState<{ id: number; done: number; total: number } | null>(null);
   const [running, setRunning] = useState(false);
   const [phase, setPhase] = useState<'trace' | 'sweep' | null>(null);
@@ -42,6 +46,10 @@ export function useEngineWorker() {
       const msg = event.data;
       if (msg.type === 'progress') {
         setProgress({ id: msg.id, done: msg.done, total: msg.total });
+        return;
+      }
+      if ('meta' in msg && msg.meta && activeRunRef.current && msg.meta.runId !== activeRunRef.current) {
+        pendingRef.current.delete(msg.id);
         return;
       }
       const pending = pendingRef.current.get(msg.id);
@@ -81,6 +89,8 @@ export function useEngineWorker() {
       pendingRef.current.set(message.id, { resolve, reject });
       if (message.type !== 'cancel') {
         activeRef.current = message.id;
+        const meta = (message as { meta?: JobMeta }).meta;
+        if (meta) activeRunRef.current = meta.runId;
         setRunning(true);
         setPhase(message.type === 'sweep' ? 'sweep' : 'trace');
         setError(null);
@@ -93,7 +103,7 @@ export function useEngineWorker() {
     promise.then((value) => value as JobResult);
 
   const runDistribution = useCallback(
-    (project: ProjectFile, config: DistributionRunConfig) => {
+    (project: ProjectFile, config: DistributionRunConfig, meta?: JobMeta) => {
       seqRef.current += 1;
       return asTrace(post({
         id: seqRef.current,
@@ -101,13 +111,14 @@ export function useEngineWorker() {
         project,
         rayCount: config.rayCount,
         seed: config.seed,
+        meta,
       }));
     },
     [post],
   );
 
   const runSingle = useCallback(
-    (project: ProjectFile, config: SingleRayConfig) => {
+    (project: ProjectFile, config: SingleRayConfig, meta?: JobMeta) => {
       seqRef.current += 1;
       const ray = createSingleRay(project, {
         ledIndex: config.ledIndex,
@@ -115,13 +126,13 @@ export function useEngineWorker() {
         phiDeg: config.phiDeg,
         power: project.lightSources[0].powerPerLed,
       });
-      return asTrace(post({ id: seqRef.current, type: 'single', project, ray }));
+      return asTrace(post({ id: seqRef.current, type: 'single', project, ray, meta }));
     },
     [post],
   );
 
   const runFan = useCallback(
-    (project: ProjectFile, config: FanRayConfig) => {
+    (project: ProjectFile, config: FanRayConfig, meta?: JobMeta) => {
       seqRef.current += 1;
       const rays = createFanRays(project, config);
       void rays;
@@ -140,13 +151,14 @@ export function useEngineWorker() {
           phiStepDeg: config.phiStepDeg,
         },
         seed: project.simulation.randomSeed,
+        meta,
       }));
     },
     [post],
   );
 
   const runRayDetail = useCallback(
-    (project: ProjectFile, config: DistributionRunConfig, rayIndex: number) => {
+    (project: ProjectFile, config: DistributionRunConfig, rayIndex: number, meta?: JobMeta) => {
       seqRef.current += 1;
       return asTrace(post({
         id: seqRef.current,
@@ -155,15 +167,16 @@ export function useEngineWorker() {
         rayCount: config.rayCount,
         seed: config.seed,
         rayIndex,
+        meta,
       }));
     },
     [post],
   );
 
   const runSweep = useCallback(
-    (project: ProjectFile, config: SweepConfig): Promise<SweepJobResult> => {
+    (project: ProjectFile, config: SweepConfig, meta?: JobMeta): Promise<SweepJobResult> => {
       seqRef.current += 1;
-      return post({ id: seqRef.current, type: 'sweep', project, config }).then(
+      return post({ id: seqRef.current, type: 'sweep', project, config, meta }).then(
         (value) => value as SweepJobResult,
       );
     },
@@ -173,7 +186,8 @@ export function useEngineWorker() {
   const cancel = useCallback(() => {
     const id = activeRef.current;
     if (!id) return;
-    workerRef.current?.postMessage({ id, type: 'cancel' });
+    workerRef.current?.postMessage({ id, type: 'cancel', runId: activeRunRef.current ?? undefined });
+    activeRunRef.current = null;
   }, []);
 
   // Actions must stay referentially stable: progress/running change on every
