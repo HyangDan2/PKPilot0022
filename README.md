@@ -10,7 +10,7 @@ LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이�
 | --- | --- |
 | Project ID | PKPilot0022 |
 | Engine | GEISLI Engine v1.0 |
-| Release (this branch) | **R1.0.0-rc.2** + **R2 CAD PoC CP1~CP3** (`feat/r2-poc-cad`, Schema 1.2.0) |
+| Release (this branch) | **R1.0.0-rc.2** + **R2 CAD PoC CP1~CP6** (`feat/r2-poc-cad`, Schema 1.3.0) |
 | Branch | `fix/r1-rc2-qualification` (base: `feat/r1-optical-workbench`) |
 | Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest |
 | Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`) |
@@ -35,6 +35,24 @@ LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이�
   CAD Surface와는 동시 적용하지 않습니다.
 
 자세한 실측·제약: [`docs/CAD-CP1-CP3.md`](docs/CAD-CP1-CP3.md) · CP0: [`docs/CAD-CP0-STEP-POC.md`](docs/CAD-CP0-STEP-POC.md)
+
+## R2 CAD PoC — CP4~CP6 (this branch)
+
+- **STEP Part / Assembly Import** — 신규 Part, 기존 Part 교체(ID·Optical Role 유지, Face Mapping 불가 시
+  재지정 요구), Body 단위 Assembly 분리(Solid/Shell). 이름·단위·조립 구조는 STEP 교환문에서 best-effort 복원.
+- **STEP Export** — Selected / 표시 중인 복수 Part / Complete Assembly, AP242 named assembly, B-Rep 기반,
+  Virtual Detector·LED instance template 제외.
+- **Optical Object Assignment** — Body/Face Optical Role, Imported LED Emitter Face(방향·파워), 광학 미할당
+  Body는 임의 n/R 없이 시뮬레이션 제외.
+- **GEISLI Hybrid Intersection** — 분석 Surface + Mesh/BVH 최근접 Impact, Fresnel/TIR/확산반사/흡수/재입사/
+  Detector crossing, Imported LGP 입광면 자동 식별, Physical Surface와 Effective Serration 이중 적용 금지.
+- **`.luminea.zip`** — `project.json` + `assembly.step` + `manifest.json`(Part ID ↔ CAD Body) + custom
+  distributions. STEP 단독 Import와 archive Import 모두 지원.
+- 실측: Native ↔ STEP 왕복 치수 오차 **0 mm**, 결합광 **Δ0 W**, 누설 **Δ1e-5 W**, Guard ON **−59.27 %**,
+  Mixing **22.03 → 4.22 mm**, Detector **4.6 ms/위치**, 브라우저 10k rays Guided **4.092 W**.
+
+자세한 실측·제약: [`docs/CAD-CP4-CP6.md`](docs/CAD-CP4-CP6.md) · 원본 수치
+[`docs/r2-cp4-cp6-acceptance.json`](docs/r2-cp4-cp6-acceptance.json)
 
 ## RC2 highlights
 

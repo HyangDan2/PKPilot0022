@@ -19,6 +19,8 @@ import type { RayClassification } from '../engine/types';
 import type { ObjectSelection } from '../state/types';
 import { Field, NumberInput, RangeField, Section, Segmented, SelectField, Toggle } from './controls';
 import { CadBrepPanel } from './CadBrepPanel';
+import { StepExchangePanel } from './StepExchangePanel';
+import type { CadFaceInfo } from '../engine/cad/imported';
 
 interface PropertyDrawerProps {
   project: ProjectFile;
@@ -27,6 +29,12 @@ interface PropertyDrawerProps {
   onClose: () => void;
   onSelect: (selection: ObjectSelection | null) => void;
   onMessage: (text: string) => void;
+  /** CP4/CP5 — tessellated faces of the selected imported Part (CAD Worker). */
+  cadFaces?: CadFaceInfo[];
+  stepBusy?: boolean;
+  onStepImport?: (file: File, mode: 'new-part' | 'replace', partId?: string) => void;
+  onStepExport?: (partIds: string[] | null, mode: 'selected' | 'assembly') => void;
+  exchangeNotes?: string[];
 }
 
 const RAY_PRESETS = [
@@ -62,7 +70,19 @@ const TITLES: Record<string, string> = {
  * WO-R1-RC2 WP-02 §2.3 — the drawer shows the properties of the selected
  * object only, with the advanced block collapsed by default.
  */
-export function PropertyDrawer({ project, selection, update, onClose, onSelect, onMessage }: PropertyDrawerProps) {
+export function PropertyDrawer({
+  project,
+  selection,
+  update,
+  onClose,
+  onSelect,
+  onMessage,
+  cadFaces = [],
+  stepBusy = false,
+  onStepImport,
+  onStepExport,
+  exchangeNotes = [],
+}: PropertyDrawerProps) {
   const led = activeLed(project);
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
@@ -181,6 +201,30 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
             </Section>
             <Section title="CAD B-Rep (Worker)" defaultOpen={false}>
               <CadBrepPanel project={project} />
+            </Section>
+            <Section title="STEP Exchange (LGP)" defaultOpen={false}>
+              <StepExchangePanel
+                project={project}
+                part={partById(project, 'part-lgp') ?? null}
+                faces={cadFaces}
+                busy={stepBusy}
+                hasSource={project.cadSources.some(
+                  (source) => source.hash === partById(project, 'part-lgp')?.cad?.hash,
+                )}
+                onImport={(file, mode, partId) => onStepImport?.(file, mode, partId ?? 'part-lgp')}
+                onExport={(partIds, mode) => onStepExport?.(partIds, mode)}
+                update={update}
+                onMessage={onMessage}
+              />
+              {exchangeNotes.length > 0 && (
+                <ul className="note-list" data-testid="step-notes">
+                  {exchangeNotes.map((note, i) => (
+                    <li key={`${i}-${note}`} className="mini-note">
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </Section>
           </>
         );
@@ -953,6 +997,46 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
                 />
               </div>
             </Section>
+            {!size && part.cad && (
+              <Section title="Placement (STEP body)" defaultOpen>
+                <div className="mini-note">
+                  B-Rep은 STEP 원본 좌표를 안고 있고, 이 Part의 Position/Rotation이 배치를 정합니다. 회전하면 CAD
+                  Worker가 메시를 다시 만듭니다 (Geometry Revision +1).
+                </div>
+                {(['x', 'y', 'z'] as const).map((axis) => (
+                  <Field key={`pos-${axis}`} label={`Position ${axis.toUpperCase()}`} unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm[axis]}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) =>
+                        editPart((x) => {
+                          x.transform.positionMm = { ...x.transform.positionMm, [axis]: v };
+                          bumpGeometry(x);
+                        })
+                      }
+                    />
+                  </Field>
+                ))}
+                {(['x', 'y', 'z'] as const).map((axis) => (
+                  <Field key={`rot-${axis}`} label={`Rotation ${axis.toUpperCase()}`} unit="deg">
+                    <NumberInput
+                      value={part.transform.rotationDeg[axis]}
+                      min={-180}
+                      max={180}
+                      digits={1}
+                      onChange={(v) =>
+                        editPart((x) => {
+                          x.transform.rotationDeg = { ...x.transform.rotationDeg, [axis]: v };
+                          bumpGeometry(x);
+                        })
+                      }
+                    />
+                  </Field>
+                ))}
+              </Section>
+            )}
             {size && (
               <Section title="Native geometry">
                 <div className="field-grid">
@@ -1132,6 +1216,19 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
             <Section title="CAD B-Rep (Worker)" defaultOpen={false}>
               <CadBrepPanel project={project} />
             </Section>
+            <Section title="STEP Exchange">
+              <StepExchangePanel
+                project={project}
+                part={part}
+                faces={cadFaces}
+                busy={stepBusy}
+                hasSource={project.cadSources.some((source) => source.hash === part.cad?.hash)}
+                onImport={(file, mode, partId) => onStepImport?.(file, mode, partId ?? part.id)}
+                onExport={(partIds, mode) => onStepExport?.(partIds, mode)}
+                update={update}
+                onMessage={onMessage}
+              />
+            </Section>
             <Section title="Part operations">
               <div className="export-row">
                 <button
@@ -1160,8 +1257,8 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
                 </button>
               </div>
               <div className="mini-note">
-                Replace with STEP / Import / Export는 CP4에서 연결됩니다. Imported Part는 Position·Rotation과
-                Optical Property를 편집할 수 있습니다.
+                Imported Part는 Position·Rotation과 Optical Role/Property를 편집할 수 있습니다. STEP 교체 시 Face
+                Mapping이 보존되지 않으면 Face별 역할을 다시 지정해야 합니다.
               </div>
             </Section>
           </>

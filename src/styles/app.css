@@ -3642,3 +3642,65 @@ input[type='range']::-moz-range-thumb {
   font-size: 10.5px;
   color: var(--text-mid);
 }
+
+/* R2 CP4/CP5 — STEP exchange + Face Optical Role editor */
+.step-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mini-note.warn,
+.tree-foot.warn {
+  border-left-color: #d97706;
+  background: rgba(217, 119, 6, 0.1);
+  color: var(--text-mid);
+}
+.note-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.face-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.face-row {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--panel-sunken);
+}
+.face-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+.face-head span {
+  font-weight: 600;
+  color: var(--text-mid);
+}
+.face-head em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.select-input {
+  font-size: 9.5px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+  max-width: 150px;
+}

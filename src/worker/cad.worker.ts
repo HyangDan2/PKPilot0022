@@ -19,16 +19,27 @@ import type { PartBrepInfo, PartMeshData } from '../engine/cad/partBrep';
 import { runCp0 } from '../engine/cad/cp0';
 import type { Cp0Report } from '../engine/cad/cp0';
 import type { OcctApi } from '../engine/cad/occt';
+import { ImportedShapeCache, exportPartsStep } from '../engine/cad/stepExchange';
+import type { StepExportResult, StepImportResult } from '../engine/cad/stepExchange';
+import type { ImportedMeshData } from '../engine/cad/imported';
 import type { ProjectFile } from '../engine/project';
 
 export type CadWorkerRequest =
   | { type: 'cp0' }
   | { type: 'part-sync'; project: ProjectFile }
-  | { type: 'part-mesh'; partId: string };
+  | { type: 'part-mesh'; partId: string }
+  | { type: 'step-import'; text: string; fileName: string }
+  | { type: 'step-export'; project: ProjectFile; partIds?: string[]; mode: 'selected' | 'assembly' }
+  | { type: 'imported-mesh'; project: ProjectFile; partId: string }
+  | { type: 'ensure-sources'; project: ProjectFile };
 
 export type CadWorkerResponse =
-  | { type: 'stage'; stage: 'kernel-load' | 'cp0-run' | 'part-sync' | 'part-mesh' }
+  | { type: 'stage'; stage: 'kernel-load' | 'cp0-run' | 'part-sync' | 'part-mesh' | 'step-import' | 'step-export' | 'imported-mesh' }
   | { type: 'result'; report: Cp0Report }
+  | { type: 'step-imported'; result: StepImportResult }
+  | { type: 'step-exported'; result: StepExportResult }
+  | { type: 'imported-mesh-result'; mesh: ImportedMeshData | null }
+  | { type: 'sources-ready'; hashes: string[]; warnings: string[] }
   | {
       type: 'parts';
       info: PartBrepInfo[];
@@ -55,6 +66,28 @@ const postWithId = (message: CadWorkerResponse, id?: number) =>
 let kernelPromise: Promise<OcctApi> | null = null;
 let kernelLoadMs = 0;
 const brepCache = new PartBrepCache();
+const importedCache = new ImportedShapeCache();
+
+/** Import every STEP source the project carries but the worker has not seen. */
+async function ensureSources(oc: OcctApi, project: ProjectFile): Promise<{ hashes: string[]; warnings: string[] }> {
+  const warnings: string[] = [];
+  const hashes: string[] = [];
+  for (const source of project.cadSources ?? []) {
+    if (!importedCache.hasSource(source.hash)) {
+      try {
+        const result = importedCache.importStep(oc, source.stepText, source.fileName);
+        if (result.hash !== source.hash) {
+          warnings.push(`${source.fileName}: 저장된 hash와 재해석 hash가 다릅니다 (${source.hash.slice(0, 8)} ≠ ${result.hash.slice(0, 8)}).`);
+        }
+      } catch (err) {
+        warnings.push(`${source.fileName}: STEP source 재해석 실패 — ${(err as Error).message}`);
+        continue;
+      }
+    }
+    hashes.push(source.hash);
+  }
+  return { hashes, warnings };
+}
 
 function loadKernel(): Promise<OcctApi> {
   if (!kernelPromise) {
@@ -104,6 +137,39 @@ ctx.onmessage = async (event: MessageEvent<CadWorkerRequest>) => {
       const mesh = brepCache.mesh(oc, request.partId);
       if (!mesh) throw new Error(`Part ${request.partId} is not in the B-Rep cache.`);
       postWithId({ type: 'mesh', mesh }, id);
+      return;
+    }
+    if (request?.type === 'step-import') {
+      postWithId({ type: 'stage', stage: 'step-import' }, id);
+      const oc = await loadKernel();
+      const result = importedCache.importStep(oc, request.text, request.fileName);
+      postWithId({ type: 'step-imported', result }, id);
+      return;
+    }
+    if (request?.type === 'step-export') {
+      postWithId({ type: 'stage', stage: 'step-export' }, id);
+      const oc = await loadKernel();
+      await ensureSources(oc, request.project);
+      const result = exportPartsStep(oc, request.project, importedCache, {
+        mode: request.mode,
+        partIds: request.partIds,
+      });
+      postWithId({ type: 'step-exported', result }, id);
+      return;
+    }
+    if (request?.type === 'ensure-sources') {
+      const oc = await loadKernel();
+      const ready = await ensureSources(oc, request.project);
+      postWithId({ type: 'sources-ready', ...ready }, id);
+      return;
+    }
+    if (request?.type === 'imported-mesh') {
+      postWithId({ type: 'stage', stage: 'imported-mesh' }, id);
+      const oc = await loadKernel();
+      await ensureSources(oc, request.project);
+      const part = request.project.parts.find((p) => p.id === request.partId);
+      const mesh = part ? importedCache.mesh(oc, part) : null;
+      postWithId({ type: 'imported-mesh-result', mesh }, id);
       return;
     }
     throw new Error(`Unknown CAD worker request: ${(request as { type: string }).type}`);

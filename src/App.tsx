@@ -9,6 +9,10 @@ import { TraceSetupPanel } from './components/TraceSetupPanel';
 import { computeKpi } from './engine/analysis';
 import { activeLed, cloneProject, createDefaultProject } from './engine/project';
 import { createPart, reconcileParts, setPartFlags } from './engine/parts';
+import { CadExchangeSession } from './engine/cad/cadWorkerClient';
+import type { ImportedMeshData } from './engine/cad/imported';
+import { applyStepImport, summarizeApply } from './engine/cad/importFlow';
+import { readProjectArchive, summarizeArchive, writeProjectArchive } from './state/projectZip';
 import { remeasureDetector } from './engine/remeasure';
 import type { ProjectFile } from './engine/project';
 import { defaultSweepConfig } from './engine/sweep';
@@ -105,6 +109,13 @@ export default function App() {
     return Number.isFinite(stored) && stored >= 260 ? stored : 300;
   });
   const [mobilePanel, setMobilePanel] = useState<'none' | 'left' | 'right'>('none');
+  // R2 CP4/CP5/CP6 — CAD exchange session, imported tessellation cache and the
+  // last STEP report (shown in the drawer / status bar).
+  const cadRef = useRef<CadExchangeSession | null>(null);
+  const meshCache = useRef(new Map<string, ImportedMeshData>());
+  const [cadTick, setCadTick] = useState(0);
+  const [cadBusy, setCadBusy] = useState(false);
+  const [stepReport, setStepReport] = useState<string[]>([]);
   const workbenchRef = useRef<Workbench | null>(null);
   const activeRun = useRef<RunIdentity | null>(null);
   const worker = useEngineWorker();
@@ -196,17 +207,202 @@ export default function App() {
     configHash: configHash(project),
   });
 
+  // --- CAD exchange / imported geometry -------------------------------------
+  const cadSession = useCallback((): CadExchangeSession => {
+    if (!cadRef.current) cadRef.current = new CadExchangeSession();
+    return cadRef.current;
+  }, []);
+
+  useEffect(
+    () => () => {
+      cadRef.current?.dispose();
+      cadRef.current = null;
+    },
+    [],
+  );
+
+  /**
+   * World-space tessellation of every imported Part, fetched from the CAD
+   * worker on demand and cached by (Part, Geometry Revision). A stale mesh is
+   * never reused for a moved/resized Part.
+   */
+  const importedMeshes = useCallback(async (target: ProjectFile): Promise<Record<string, ImportedMeshData | undefined>> => {
+    const importedParts = target.parts.filter(
+      (part) => part.geometrySource === 'imported' && part.enabled && part.opticalRole !== 'non-optical',
+    );
+    if (importedParts.length === 0) return {};
+    const session = cadSession();
+    await session.ensureSources(target);
+    const out: Record<string, ImportedMeshData | undefined> = {};
+    const missing: string[] = [];
+    let fetched = 0;
+    for (const part of importedParts) {
+      const key = `${part.id}:${part.geometryRevision}`;
+      const cached = meshCache.current.get(key);
+      if (cached) {
+        out[part.id] = cached;
+        continue;
+      }
+      const mesh = await session.importedMesh(target, part.id);
+      out[part.id] = mesh ?? undefined;
+      if (mesh) {
+        meshCache.current.set(key, mesh);
+        fetched += 1;
+      } else {
+        missing.push(part.name);
+      }
+    }
+    if (missing.length > 0) {
+      // A replaced Part without geometry must never be simulated silently: the
+      // trace would run without that body.
+      const note = `Imported CAD 메시 없음: ${missing.join(', ')} — CAD Worker에서 STEP 원본을 다시 불러오세요.`;
+      setStepReport((prev) => [...prev.filter((line) => !line.startsWith('Imported CAD 메시 없음')), note]);
+      setMessage(note);
+    }
+    if (fetched > 0) setCadTick((t) => t + 1);
+    return out;
+  }, [cadSession]);
+
+  const applyNextProject = useCallback((next: ProjectFile, before: ProjectFile) => {
+    reconcileParts(next, before);
+    setProject(next);
+    setRevision((r) => r + 1);
+    setSweepConfigState(defaultSweepConfig(next));
+  }, []);
+
+  const importStepFile = useCallback(
+    async (file: File, mode: 'new-part' | 'replace', partId?: string) => {
+      setCadBusy(true);
+      setStepReport([`${file.name} 처리 중… (CAD Worker)`]);
+      try {
+        const text = await file.text();
+        const session = cadSession();
+        const result = await session.importStep(text, file.name);
+        const next = cloneProject(project);
+        const report = applyStepImport(next, result, text, {
+          mode,
+          targetPartId: partId,
+          fileName: file.name,
+          allBodies: true,
+        } as never);
+        if (!report.ok) {
+          setStepReport(report.warnings);
+          setMessage(report.warnings[report.warnings.length - 1] ?? 'STEP Import 실패');
+          return;
+        }
+        applyNextProject(next, project);
+        meshCache.current.clear();
+        setStepReport([...report.changes, ...report.warnings]);
+        setMessage(`${file.name} · ${summarizeApply(report)}${report.warnings.length ? ` · 경고 ${report.warnings.length}` : ''}`);
+      } catch (err) {
+        setStepReport([`STEP Import 오류: ${(err as Error).message}`]);
+        setMessage(`STEP Import 오류: ${(err as Error).message}`);
+      } finally {
+        setCadBusy(false);
+      }
+    },
+    [applyNextProject, cadSession, project],
+  );
+
+  const exportStep = useCallback(
+    async (partIds: string[] | null, mode: 'selected' | 'assembly') => {
+      setCadBusy(true);
+      try {
+        const result = await cadSession().exportStep(project, partIds, mode);
+        if (!result.ok) {
+          setMessage(result.warnings[result.warnings.length - 1] ?? 'STEP Export 실패');
+          return;
+        }
+        download(
+          `${project.metadata.name.replace(/[^A-Za-z0-9._-]+/g, '_')}-${mode === 'assembly' ? 'assembly' : 'part'}.step`,
+          result.text,
+          'application/step',
+        );
+        setMessage(
+          `STEP ${mode === 'assembly' ? 'Assembly' : 'Part'} Export · ${result.schema} · ${(
+            result.bytes / 1024
+          ).toFixed(0)} kB · Part ${result.parts.length}${
+            result.excluded.length ? ` · 제외 ${result.excluded.length}` : ''
+          }`,
+        );
+        if (result.warnings.length) setStepReport(result.warnings);
+      } catch (err) {
+        setMessage(`STEP Export 오류: ${(err as Error).message}`);
+      } finally {
+        setCadBusy(false);
+      }
+    },
+    [cadSession, project],
+  );
+
+  const exportArchive = useCallback(async () => {
+    setCadBusy(true);
+    try {
+      let assemblyStep: string | null = null;
+      try {
+        const exported = await cadSession().exportStep(project, null, 'assembly');
+        assemblyStep = exported.ok ? exported.text : null;
+        if (!exported.ok) setStepReport(exported.warnings);
+      } catch (err) {
+        setStepReport([`Assembly STEP을 만들지 못했습니다: ${(err as Error).message}`]);
+      }
+      const archive = writeProjectArchive({
+        project,
+        assemblyStep,
+        customDistributions:
+          project.lightSources[0]?.distribution.kind === 'custom'
+            ? [{ name: 'led-distribution.csv', csv: distributionCsv(project) }]
+            : [],
+      });
+      download(
+        `${project.metadata.name.replace(/[^A-Za-z0-9._-]+/g, '_')}.luminea.zip`,
+        archive.bytes,
+        'application/zip',
+      );
+      setMessage(summarizeArchive(archive.manifest, archive.bytes.length));
+    } finally {
+      setCadBusy(false);
+    }
+  }, [cadSession, project]);
+
+  const importArchive = useCallback(
+    async (file: File) => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const result = await readProjectArchive(bytes);
+        if (!result.valid) {
+          setMessage(`프로젝트 아카이브 검증 실패: ${result.errors[0]}`);
+          setStepReport(result.errors);
+          return;
+        }
+        applyNextProject(result.project, project);
+        meshCache.current.clear();
+        setTraceRecord(null);
+        setSweepRecord(null);
+        setRaySelection(null);
+        setObjectSelection(null);
+        setStepReport(result.warnings);
+        setMessage(`${file.name} · ${summarizeArchive(result.manifest, bytes.length)}`);
+      } catch (err) {
+        setMessage(`아카이브 불러오기 실패: ${(err as Error).message}`);
+      }
+    },
+    [applyNextProject, project],
+  );
+
   // --- run orchestration ---------------------------------------------------
   const runTrace = useCallback(
     async (target: RayMode) => {
       const identity = identityFor(nextRunId());
       activeRun.current = identity;
       try {
+        const meshes = await importedMeshes(project);
         if (target === 'distribution') {
           const job = await worker.actions.runDistribution(
             project,
             { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
             identity,
+            meshes,
           );
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
@@ -226,7 +422,7 @@ export default function App() {
                 )} ms`,
           );
         } else if (target === 'single') {
-          const job = await worker.actions.runSingle(project, single, identity);
+          const job = await worker.actions.runSingle(project, single, identity, meshes);
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
             identity,
@@ -241,7 +437,7 @@ export default function App() {
             path ? `Ray #${path.id} · ${RAY_CLASSIFICATION_LABEL[path.classification]}` : '광선 없음',
           );
         } else {
-          const job = await worker.actions.runFan(project, fan, identity);
+          const job = await worker.actions.runFan(project, fan, identity, meshes);
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
             identity,
@@ -265,14 +461,15 @@ export default function App() {
         }
       }
     },
-    [project, single, fan, revision, worker.actions, traceRecord],
+    [project, single, fan, revision, worker.actions, traceRecord, importedMeshes],
   );
 
   const runSweepNow = useCallback(async () => {
     const identity = identityFor(nextRunId());
     activeRun.current = identity;
     try {
-      const job = await worker.actions.runSweep(project, sweepConfig, identity);
+      const meshes = await importedMeshes(project);
+      const job = await worker.actions.runSweep(project, sweepConfig, identity, meshes);
       if (activeRun.current?.runId !== identity.runId) return;
       setSweepRecord({
         identity,
@@ -290,7 +487,7 @@ export default function App() {
     } catch (err) {
       setMessage((err as Error).message);
     }
-  }, [project, sweepConfig, revision, worker.actions]);
+  }, [project, sweepConfig, revision, worker.actions, importedMeshes]);
 
   // Fit the camera once on first paint so the model fills the viewport.
   useEffect(() => {
@@ -366,6 +563,8 @@ export default function App() {
             project,
             { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
             pick.rayIndex,
+            undefined,
+            await importedMeshes(project),
           );
           const path = job.paths[0];
           if (!path) return;
@@ -389,7 +588,7 @@ export default function App() {
         origin: mode,
       });
     },
-    [workspace, mode, project, paths, result, worker.actions, findSegmentIndex],
+    [workspace, mode, project, paths, result, worker.actions, findSegmentIndex, importedMeshes],
   );
 
   // --- CP3 interactive detector ----------------------------------------------
@@ -559,6 +758,25 @@ export default function App() {
     setMessage('기본 데모 프로젝트로 초기화했습니다.');
   }, []);
 
+  const importedMeshSnapshot = useMemo(
+    () => Object.fromEntries(meshCache.current.entries()),
+    // Rebuilt when a new tessellation is cached (cadTick).
+    [cadTick],
+  );
+
+  const selectedCadFaces = useMemo(
+    () =>
+      objectSelection?.kind === 'part' && objectSelection.partId
+        ? meshCache.current.get(
+            `${objectSelection.partId}:${
+              project.parts.find((p) => p.id === objectSelection.partId)?.geometryRevision ?? 0
+            }`,
+          )?.faceInfo ?? []
+        : [],
+    // cadTick refreshes the face list when the worker returns a new tessellation.
+    [cadTick, objectSelection, project.parts],
+  );
+
   const showDrawer = workspace === 'design' && objectSelection != null;
   const showInspector = workspace === 'trace' && raySelection != null;
   const hasRight = showDrawer || showInspector;
@@ -590,6 +808,9 @@ export default function App() {
         onResetProject={resetProject}
         onImportProject={importProject}
         onExportProject={exportProject}
+        onExportArchive={exportArchive}
+        onImportArchive={(file) => void importArchive(file)}
+        onExportAssemblyStep={() => void exportStep(null, 'assembly')}
         onExportPng={exportPng}
         onExportCsv={exportKpi}
         onExportDistribution={exportDistribution}
@@ -683,6 +904,7 @@ export default function App() {
                 workbenchRef.current = instance;
               }}
               onDetectorDrag={handleDetectorDrag}
+              importedMeshes={importedMeshSnapshot}
               status={status}
             />
             {workspace === 'trace' && (
@@ -778,6 +1000,15 @@ export default function App() {
                 onClose={() => setObjectSelection(null)}
                 onSelect={setObjectSelection}
                 onMessage={setMessage}
+                cadFaces={selectedCadFaces}
+                exchangeNotes={stepReport}
+                stepBusy={cadBusy}
+                onStepImport={(file: File, mode: 'new-part' | 'replace', partId?: string) =>
+                  void importStepFile(file, mode, partId)
+                }
+                onStepExport={(partIds: string[] | null, mode: 'selected' | 'assembly') =>
+                  void exportStep(partIds, mode)
+                }
               />
             )}
             {showInspector && raySelection && (

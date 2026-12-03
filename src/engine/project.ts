@@ -7,8 +7,8 @@
  * surface IDs must not change.
  */
 
-export const SCHEMA_VERSION = '1.2.0';
-export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0'];
+export const SCHEMA_VERSION = '1.3.0';
+export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'];
 
 import { createDefaultParts, ensureParts } from './parts';
 import type { PartConfig } from './parts';
@@ -239,8 +239,27 @@ export interface SerrationConfig {
   preservePower: boolean;
 }
 
+/**
+ * R2 CP4/CP6 (§5, §12) — an imported STEP exchange file kept with the project.
+ *
+ * The text is the original CAD B-Rep source of every Imported Part: the worker
+ * re-imports it after a reload so Export always writes real B-Rep, never the
+ * rendering mesh. `.luminea.zip` stores the same exchange as `assembly.step`.
+ */
+export interface CadSource {
+  /** SHA-256 of `stepText` — the imported geometry identity. */
+  hash: string;
+  fileName: string;
+  stepText: string;
+  importedAt: string;
+  bodyCount: number;
+  /** Declared length unit of the file (geometry is read in mm by the kernel). */
+  unit: string;
+  schema: string;
+}
+
 export interface ProjectFile {
-  /** Schema 1.0.0 (RC1) or 1.1.0 (RC2). Imported 1.0.0 files are migrated. */
+  /** 1.0.0 (RC1) … 1.3.0 (R2 CP6). Imported older files are migrated. */
   schemaVersion: string;
   metadata: ProjectMetadata;
   geometry: { lgp: LgpConfig };
@@ -256,6 +275,8 @@ export interface ProjectFile {
   parts: PartConfig[];
   /** R2 CP3 — equivalent serration model of the planar entrance face. */
   serration: SerrationConfig;
+  /** R2 CP4/CP6 — original STEP sources of the Imported Parts. */
+  cadSources: CadSource[];
 }
 
 export interface ValidationResult {
@@ -371,6 +392,7 @@ export function createDefaultProject(): ProjectFile {
       preserveVertical: true,
       preservePower: true,
     },
+    cadSources: [],
   };
   project.parts = createDefaultParts(project);
   return project;
@@ -576,6 +598,7 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
     parts:
       Array.isArray(raw.parts) && raw.parts.length ? (raw.parts as PartConfig[]) : [],
     serration: { ...base.serration, ...(raw.serration ?? {}) },
+    cadSources: Array.isArray(raw.cadSources) ? raw.cadSources : [],
   }) as ProjectFile;
 
   // R2 CP1 — a 1.0.0 / 1.1.0 project has no Part model yet: derive it from the
@@ -635,6 +658,20 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
       d.classificationFilter = 'all';
     }
     if (!Array.isArray(d.sourceFilter) && d.sourceFilter !== 'all') d.sourceFilter = 'all';
+  }
+
+  // R2 CP4 — an imported Part without its STEP source cannot rebuild its B-Rep
+  // after a reload; say so instead of pretending the geometry is available.
+  const imported = project.parts.filter((p) => p.geometrySource === 'imported');
+  const sourceHashes = new Set(project.cadSources.map((s) => s.hash));
+  const orphan = imported.filter((p) => p.cad && !sourceHashes.has(p.cad.hash));
+  if (orphan.length > 0) {
+    warnings.push(
+      `${orphan.length} imported Part(s) have no STEP source in the project — re-import the exchange file to restore their B-Rep.`,
+    );
+  }
+  if (project.cadSources.length > 0) {
+    applied.push(`cadSources: ${project.cadSources.length} STEP exchange file(s) available for re-import`);
   }
 
   project.schemaVersion = SCHEMA_VERSION;
@@ -860,6 +897,49 @@ export function validateProject(input: unknown): ValidationResult {
     }
     if (!part?.transform || !part.transform.positionMm || !part.transform.rotationDeg) {
       errors.push(`${tag}.transform (position/rotation) is required.`);
+    }
+    if (part?.geometrySource === 'imported') {
+      if (!part.cad) {
+        errors.push(`${tag}.cad is required for an imported Part.`);
+      } else {
+        if (typeof part.cad.hash !== 'string' || part.cad.hash.length === 0) {
+          errors.push(`${tag}.cad.hash is required.`);
+        }
+        if (typeof part.cad.bodyId !== 'string' || part.cad.bodyId.length === 0) {
+          errors.push(`${tag}.cad.bodyId is required.`);
+        }
+        if (part.cad.faceMapping !== 'preserved' && part.cad.faceMapping !== 'unavailable') {
+          errors.push(`${tag}.cad.faceMapping must be preserved or unavailable.`);
+        }
+      }
+    }
+    if (part?.faceRoles !== undefined && !Array.isArray(part.faceRoles)) {
+      errors.push(`${tag}.faceRoles must be an array.`);
+    }
+    if (part?.emitters !== undefined && !Array.isArray(part.emitters)) {
+      errors.push(`${tag}.emitters must be an array.`);
+    }
+  }
+
+  // R2 CP4/CP6 — STEP sources of the Imported Parts.
+  if (p.cadSources !== undefined && !Array.isArray(p.cadSources)) {
+    errors.push('cadSources must be an array.');
+  }
+  const cadSources = Array.isArray(p.cadSources) ? p.cadSources : [];
+  const cadHashes = new Set<string>();
+  for (const [i, source] of cadSources.entries()) {
+    const tag = `cadSources[${i}]`;
+    if (typeof source?.hash !== 'string' || source.hash.length === 0) errors.push(`${tag}.hash is required.`);
+    else if (cadHashes.has(source.hash)) errors.push(`${tag}.hash "${source.hash}" is duplicated.`);
+    else cadHashes.add(source.hash);
+    if (typeof source?.fileName !== 'string') errors.push(`${tag}.fileName is required.`);
+    if (typeof source?.stepText !== 'string' || source.stepText.length === 0) {
+      errors.push(`${tag}.stepText is required.`);
+    }
+  }
+  for (const [i, part] of parts.entries()) {
+    if (part?.geometrySource === 'imported' && part.cad && cadSources.length > 0 && !cadHashes.has(part.cad.hash)) {
+      warnings.push(`parts[${i}] references a STEP hash that is not in cadSources — B-Rep cannot be rebuilt.`);
     }
   }
 

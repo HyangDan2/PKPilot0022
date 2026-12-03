@@ -9,6 +9,21 @@
 
 ---
 
+## R2 CAD PoC (CP1~CP6) — `feat/r2-poc-cad`
+
+- **CP4** STEP Part/Assembly Import(신규 Part · 기존 Part 교체 · Body 분리)와 Selected/Visible/Complete
+  Assembly Export(AP242, named assembly, Virtual Detector 제외).
+- **CP5** Body/Face Optical Role, Imported LED Emitter Face, Mesh/BVH Hybrid Intersection
+  (Fresnel · TIR · 확산반사 · 흡수 · 재입사 · Detector crossing), 미할당 Body 제외, Physical Surface와
+  Effective Serration 이중 적용 금지.
+- **CP6** `.luminea.zip`(project.json + assembly.step + manifest + custom distributions)과 §15 12단계 실증.
+- 스키마 1.3.0 (`cadSources`, `cad.faceMapping`, `faceRoles`, `emitters`), 1.0.0~1.2.0 자동 마이그레이션.
+- 실측: Native ↔ STEP 왕복 치수 오차 0 mm · 결합광 Δ0 W · 누설 Δ1e-5 W · Guard ON −59.27 % ·
+  Serration ×2 · Mixing 22.03→4.22 mm · Detector 4.6 ms/위치 · 브라우저 10k rays Guided 4.092 W.
+- 상세: `docs/CAD-CP4-CP6.md`, 원본 수치 `docs/r2-cp4-cp6-acceptance.json`.
+
+---
+
 ## Highlights (RC2)
 
 - **4 Workspaces** — Design · Trace · Analysis · Sweep, with one global toolbar (Run / Cancel / Export /

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectFile } from '../engine/project';
 import type { RayPath, TraceBuffer } from '../engine/types';
+import type { ImportedMeshData } from '../engine/cad/imported';
 import { RAY_COLOR_MODES, RAY_COLOR_MODE_LABEL, type LegendSpec } from '../render/colors';
 import { Legend } from '../components/Legend';
 import type { ThemeName, ViewSettings } from '../state/types';
@@ -18,6 +19,8 @@ interface ViewportProps {
   onInstance: (instance: Workbench | null) => void;
   /** CP3 — detector drag: preview while moving, commit on release. */
   onDetectorDrag?: (detectorId: string, position: number, commit: boolean) => void;
+  /** CP4/CP5 — imported CAD Body tessellation (world space). */
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
   status: string;
 }
 
@@ -44,6 +47,7 @@ export function Viewport({
   onPick,
   onInstance,
   onDetectorDrag,
+  importedMeshes,
   status,
 }: ViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -77,6 +81,10 @@ export function Viewport({
   useEffect(() => {
     workbenchRef.current?.setTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (importedMeshes) workbenchRef.current?.setImportedMeshes(importedMeshes);
+  }, [importedMeshes]);
 
   useEffect(() => {
     workbenchRef.current?.setProject(project);

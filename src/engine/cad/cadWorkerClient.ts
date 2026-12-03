@@ -6,6 +6,8 @@
  * B-Rep cache survives between edits.
  */
 import type { PartBrepInfo, PartMeshData } from './partBrep';
+import type { StepExportResult, StepImportResult } from './stepExchange';
+import type { ImportedMeshData } from './imported';
 import type { Cp0Report } from './cp0';
 import type { CadWorkerRequest, CadWorkerResponse } from '../../worker/cad.worker';
 import type { ProjectFile } from '../project';
@@ -94,6 +96,10 @@ export class CadPartSession {
     this.onStage = handler;
   }
 
+  protected request<T>(request: CadWorkerRequest): Promise<T> {
+    return this.post<T>(request);
+  }
+
   private post<T>(request: CadWorkerRequest): Promise<T> {
     const worker = this.ensureWorker();
     const id = ++this.seq;
@@ -128,5 +134,59 @@ export class CadPartSession {
     this.worker?.terminate();
     this.worker = null;
     this.pending.clear();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// CP4/CP6 — STEP exchange + imported geometry
+// ---------------------------------------------------------------------------
+
+export interface CadExchange {
+  importStep(text: string, fileName: string): Promise<StepImportResult>;
+  exportStep(project: ProjectFile, partIds: string[] | null, mode: 'selected' | 'assembly'): Promise<StepExportResult>;
+  importedMesh(project: ProjectFile, partId: string): Promise<ImportedMeshData | null>;
+  ensureSources(project: ProjectFile): Promise<{ hashes: string[]; warnings: string[] }>;
+}
+
+/** Exchange methods of the long-lived CAD session (same kernel, same cache). */
+export class CadExchangeSession extends CadPartSession implements CadExchange {
+  async importStep(text: string, fileName: string): Promise<StepImportResult> {
+    const message = await this.request<{ type: 'step-imported'; result: StepImportResult }>({
+      type: 'step-import',
+      text,
+      fileName,
+    });
+    return message.result;
+  }
+
+  async exportStep(
+    project: ProjectFile,
+    partIds: string[] | null,
+    mode: 'selected' | 'assembly',
+  ): Promise<StepExportResult> {
+    const message = await this.request<{ type: 'step-exported'; result: StepExportResult }>({
+      type: 'step-export',
+      project,
+      partIds: partIds ?? undefined,
+      mode,
+    });
+    return message.result;
+  }
+
+  async importedMesh(project: ProjectFile, partId: string): Promise<ImportedMeshData | null> {
+    const message = await this.request<{ type: 'imported-mesh-result'; mesh: ImportedMeshData | null }>({
+      type: 'imported-mesh',
+      project,
+      partId,
+    });
+    return message.mesh;
+  }
+
+  async ensureSources(project: ProjectFile): Promise<{ hashes: string[]; warnings: string[] }> {
+    const message = await this.request<{ type: 'sources-ready'; hashes: string[]; warnings: string[] }>({
+      type: 'ensure-sources',
+      project,
+    });
+    return { hashes: message.hashes, warnings: message.warnings };
   }
 }

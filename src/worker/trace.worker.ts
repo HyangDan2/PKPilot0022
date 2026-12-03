@@ -211,7 +211,7 @@ async function runDistribution(job: Extract<WorkerRequest, { type: 'distribution
     }
     await tick();
     const options: TraceOptions = { seed: job.seed, rayIndexOffset: start, bufferStride };
-    const { result } = traceRays(job.project, rays.slice(start, start + chunk), options);
+    const { result } = traceRays(job.project, rays.slice(start, start + chunk), options, job.importedMeshes);
     parts.push(result);
     post({
       id: job.id,
@@ -333,7 +333,7 @@ async function runSweepJob(
         break outer;
       }
       await tick();
-      const c = executeSweepCase(job.project, job.config, cases.length, valuesA[ai], valuesB[bi]);
+      const c = executeSweepCase(job.project, job.config, cases.length, valuesA[ai], valuesB[bi], job.importedMeshes);
       cases.push(c);
       post({ id: job.id, type: 'progress', meta: job.meta, done: cases.length, total });
     }
@@ -373,7 +373,7 @@ async function handle(request: WorkerRequest): Promise<void> {
       const { result, detailRays } = traceRays(request.project, [request.ray], {
         collectPaths: true,
         seed: request.project.simulation.randomSeed,
-      });
+      }, request.importedMeshes);
       const paths = Array.from(detailRays.values());
       post({ id: request.id, type: 'done', meta: (request as { meta?: JobMeta }).meta, result, paths, cancelled: false }, transferList(result));
       return;
@@ -383,7 +383,7 @@ async function handle(request: WorkerRequest): Promise<void> {
       const { result, detailRays } = traceRays(request.project, rays, {
         collectPaths: true,
         seed: request.seed,
-      });
+      }, request.importedMeshes);
       const paths = Array.from(detailRays.values());
       post({ id: request.id, type: 'done', meta: (request as { meta?: JobMeta }).meta, result, paths, cancelled: false }, transferList(result));
       return;
@@ -405,7 +405,7 @@ async function handle(request: WorkerRequest): Promise<void> {
         seed: request.seed,
         // The ray belongs to the strided buffer, so it is always rendered.
         rayIndexOffset: request.rayIndex,
-      });
+      }, request.importedMeshes);
       const paths = Array.from(detailRays.values());
       post({ id: request.id, type: 'done', meta: (request as { meta?: JobMeta }).meta, result, paths, cancelled: false }, transferList(result));
       return;

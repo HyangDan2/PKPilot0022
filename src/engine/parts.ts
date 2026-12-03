@@ -79,6 +79,44 @@ export interface CadShapeRef {
   units: 'mm';
   /** Content hash of the imported STEP — the imported geometry identity. */
   hash: string;
+  /**
+   * CP4 §5 — whether the Face identity of the previous geometry survives the
+   * exchange. A different Body (or a native → imported replacement) cannot
+   * preserve Face Mapping, so per-Face Optical Roles are cleared and must be
+   * reassigned instead of being inherited silently.
+   */
+  faceMapping: 'preserved' | 'unavailable';
+  /** Number of B-Rep faces of the imported body. */
+  faces: number;
+  /** Local bounding box of the imported body (mm, before the Part transform). */
+  bboxMm: { min: Vec3; max: Vec3; size: Vec3 };
+  /** Declared length unit of the source exchange file (the kernel reads mm). */
+  sourceUnit: string;
+}
+
+/** CP5 §7 — an Optical Role override on one B-Rep Face of a Body. */
+export interface PartFaceAssignment {
+  faceId: string;
+  role: OpticalRole;
+  /** Physical surface model of a dielectric Face (serration conflict rule). */
+  surface?: PartSurfaceModel;
+}
+
+/** CP5 §7 — an emitting Face of an imported LED Emitter body. */
+export interface PartEmitter {
+  faceId: string;
+  enabled: boolean;
+  /** Radiated power of this Face (W). */
+  powerW: number;
+  /** Emission origin (world centre of the Face) and direction (unit). */
+  origin: Vec3;
+  direction: Vec3;
+  uAxis: Vec3;
+  vAxis: Vec3;
+  uSizeMm: number;
+  vSizeMm: number;
+  /** Half-intensity angle of the emitted cone (degrees). */
+  halfAngleDeg: number;
 }
 
 export interface PartOpticalProperties {
@@ -117,6 +155,10 @@ export interface PartConfig {
   instanceOf?: string;
   /** LED instance: stable light-source index used by filters and emission. */
   lightSourceId?: number;
+  /** CP5 — per-Face Optical Role overrides of an imported Body. */
+  faceRoles?: PartFaceAssignment[];
+  /** CP5 — emitting Faces when the role is LED Emitter. */
+  emitters?: PartEmitter[];
 }
 
 export const PART_LABEL: Record<PartKind, string> = {
@@ -713,13 +755,79 @@ export function replacePartGeometryWithCad(
   project: ProjectFile,
   id: string,
   cad: CadShapeRef,
+  options: { keepFaceRoles?: boolean } = {},
 ): void {
   const part = partById(project, id);
   if (!part) return;
+  const preserved =
+    options.keepFaceRoles === true ||
+    (part.cad?.hash === cad.hash && part.cad?.bodyId === cad.bodyId && cad.faceMapping === 'preserved');
   part.geometrySource = 'imported';
   part.cad = cad;
   part.native = undefined;
+  if (!preserved) {
+    // Face Mapping is not preserved: never inherit a stale per-Face Optical Role.
+    part.faceRoles = [];
+    part.emitters = [];
+  }
   bumpGeometry(part);
+}
+
+/** CP5 §7 — assign an Optical Role to a whole CAD Body. */
+export function setPartOpticalRole(project: ProjectFile, id: string, role: OpticalRole): void {
+  const part = partById(project, id);
+  if (!part) return;
+  part.opticalRole = role;
+  // A Body role change keeps its Face overrides but drops emitter patches that
+  // no longer describe an emission body.
+  if (role !== 'led-emitter') part.emitters = [];
+}
+
+/** CP5 §7 — assign (or clear) an Optical Role on one B-Rep Face. */
+export function setPartFaceRole(
+  project: ProjectFile,
+  id: string,
+  faceId: string,
+  role: OpticalRole | null,
+  surface?: PartSurfaceModel,
+): void {
+  const part = partById(project, id);
+  if (!part) return;
+  const list = (part.faceRoles ?? []).filter((f) => f.faceId !== faceId);
+  if (role) list.push({ faceId, role, surface });
+  part.faceRoles = list;
+}
+
+/** CP5 §7 — define an emitting Face on an imported LED Emitter body. */
+export function setPartEmitter(
+  project: ProjectFile,
+  id: string,
+  emitter: PartEmitter | null,
+  faceId?: string,
+): void {
+  const part = partById(project, id);
+  if (!part) return;
+  if (!emitter) {
+    part.emitters = faceId ? (part.emitters ?? []).filter((e) => e.faceId !== faceId) : [];
+    return;
+  }
+  const list = (part.emitters ?? []).filter((e) => e.faceId !== emitter.faceId);
+  list.push(emitter);
+  part.emitters = list;
+}
+
+/** Imported Parts that carry geometry but no Optical Role (CP5 exclusion). */
+export function unassignedImportedParts(project: ProjectFile): PartConfig[] {
+  return project.parts.filter(
+    (p) => p.geometrySource === 'imported' && p.enabled && p.opticalRole === 'non-optical',
+  );
+}
+
+/** Imported Parts whose Face Mapping was lost on the last exchange (CP4 §5). */
+export function partsNeedingFaceAssignment(project: ProjectFile): PartConfig[] {
+  return project.parts.filter(
+    (p) => p.geometrySource === 'imported' && p.cad?.faceMapping === 'unavailable' && (p.faceRoles?.length ?? 0) === 0,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -729,10 +837,14 @@ export function replacePartGeometryWithCad(
 export interface BrepSpec {
   partId: string;
   revision: number;
-  primitive: 'box';
+  /** Native Parts are boxes; an imported Part is a real B-Rep body. */
+  primitive: 'box' | 'imported';
   sizeMm: Vec3;
   positionMm: Vec3;
   rotationDeg: Vec3;
+  /** Imported body identity (CP4). */
+  bodyId?: string;
+  sourceHash?: string;
 }
 
 export interface PartMesh {
@@ -808,7 +920,10 @@ function boxCorners(size: Vec3): Vec3[] {
 
 /** 12-triangle rendering mesh of a native Part, in world space. */
 export function partMesh(part: PartConfig): PartMesh {
-  const size = part.native?.sizeMm ?? vec3(1, 1, 1);
+  // An imported Body has no analytic mesh: its triangles come from the CAD
+  // Worker (ImportedMeshData), never from a placeholder box.
+  if (!part.native) return { revision: part.geometryRevision, positions: new Float32Array(0) };
+  const size = part.native.sizeMm;
   const corners = boxCorners(size).map((p) => {
     const r = rotPoint(p, part.transform.rotationDeg);
     return vec3(
@@ -846,6 +961,11 @@ export function partMesh(part: PartConfig): PartMesh {
  * Part's Geometry Revision.
  */
 export function partIntersection(part: PartConfig): PartIntersection {
+  // An imported Body has no analytic surface description: its intersection
+  // geometry is the mesh/BVH of CP5, not a set of planes.
+  if (part.geometrySource === 'imported' && !part.native) {
+    return { revision: part.geometryRevision, surfaces: [] };
+  }
   const size = part.native?.sizeMm ?? vec3(1, 1, 1);
   const hx = size.x / 2;
   const hy = size.y / 2;
@@ -881,17 +1001,20 @@ export function partIntersection(part: PartConfig): PartIntersection {
 export function partGeometryRecord(project: ProjectFile, partId: string): PartGeometryRecord | null {
   const part = partById(project, partId);
   if (!part) return null;
-  const size = part.native?.sizeMm ?? vec3(1, 1, 1);
+  const imported = part.geometrySource === 'imported' && !part.native;
+  const size = part.native?.sizeMm ?? part.cad?.bboxMm.size ?? vec3(1, 1, 1);
   return {
     partId: part.id,
     revision: part.geometryRevision,
     brep: {
       partId: part.id,
       revision: part.geometryRevision,
-      primitive: 'box',
+      primitive: imported ? 'imported' : 'box',
       sizeMm: { ...size },
       positionMm: { ...part.transform.positionMm },
       rotationDeg: { ...part.transform.rotationDeg },
+      bodyId: part.cad?.bodyId,
+      sourceHash: part.cad?.hash,
     },
     mesh: partMesh(part),
     intersection: partIntersection(part),

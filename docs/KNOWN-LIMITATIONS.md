@@ -1,4 +1,4 @@
-# Known Limitations — LUMINÉA R1.0.0-rc.2
+# Known Limitations — LUMINÉA R1.0.0-rc.2 + R2 CAD PoC (CP1~CP6)
 
 ## 물리·해석 범위
 
@@ -94,3 +94,23 @@
   `STEPCAFControl_Reader`가 없는 빌드라 명명 어셈블리를 다시 읽는 경로는 아직 없다(CP0 §4).
 - **Physical Serration CAD Surface**는 차단 규칙(`native.surface`)만 구현했다. 실제 미세구조 Normal 기반
   굴절/반사 해석은 Tessellation·Ray Sampling 해상도에 의존하며 CP4 이후다.
+
+## R2 CAD PoC (CP4~CP6)
+
+21. **STEP 이름/조립 구조**: 이 빌드에는 `STEPCAFControl_Reader`가 없습니다. PRODUCT 이름은 교환문의
+    PRODUCT 순서로 매핑하고, NEXT_ASSEMBLY_USAGE_OCCURRENCE/ITEM_DEFINED_TRANSFORMATION은 이름·hierarchy
+    보고용 best-effort입니다. 중첩 조립 STEP은 검증하지 않았습니다. 자체 Export(flat, transformed B-Rep)의
+    왕복은 정확합니다.
+22. **Face Mapping**: 다른 STEP identity로 Part를 교체하면 Face별 Optical Role/발광 Face를 자동
+    승계하지 않습니다(의도). 같은 hash+bodyId 재교체만 유지합니다.
+23. **Imported Guard의 0.25 mm 오프셋**: CP2 Guard Part의 B-Rep는 광학 평면에 중심을 둔 0.5 mm 벽이라
+    STEP 왕복 시 내면이 0.25 mm 캐비티 쪽으로 이동합니다. Guard ON 수치는 그 기하 기준입니다.
+24. **BVH는 Tessellation 근사**: 곡면은 BRepMesh deflection(0.2 mm)에 의존하고, 삼각형 경계의
+    self-intersection epsilon(1e-7 mm)은 native 해석 평면과 미세하게 다릅니다(30×30 LGP 2,000 rays에서
+    누설 Δ1e-5 W).
+25. **Nested dielectric**: 한 유전체 안에서 다른 유전체 경계를 만나면 모호한 경계로 보고 흡수 처리합니다
+    (임의 normal 추정 금지).
+26. **Imported LED Emitter**: 발광 면적은 등가 사각 patch 근사이며, 방향은 자유 벡터로 지정합니다.
+27. **프로젝트 크기**: `project.json`에 STEP 원문이 포함되고 `.luminea.zip`은 STORE(무압축)입니다.
+    대형 STEP은 압축 저장이 필요합니다.
+28. **Guard 다중반사 비용**: Imported Guard 6면 500 rays 19.2 s(1.2 M segments). PoC 이후 최적화 과제.

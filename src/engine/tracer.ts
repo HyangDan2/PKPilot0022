@@ -2,7 +2,9 @@ import { CLASSIFICATION_CODE, INTERACTION_CODE, NUMERIC, SURFACE_ID } from './co
 import { DetectorRecorder } from './detector';
 import type { DetectionResult } from './detector';
 import type { Scene, SurfaceDef } from './geometry';
-import { buildScene, intersectScene } from './geometry';
+import { buildScene, intersectImported, intersectScene } from './geometry';
+import type { HybridBody, ImportedMeshData } from './cad/imported';
+import { importedExitSurface } from './cad/imported';
 import { mulberry32, mixSeed } from './emission';
 import type { EmittedRay } from './emission';
 import { beerLambert, dielectricInteraction, sampleLambertian } from './optics';
@@ -79,6 +81,8 @@ interface OpticalModel {
   guards: Map<number, { reflectance: number; diffuseRatio: number }>;
   /** CP3 — Effective Serration at the planar entrance. */
   serration: { active: boolean; expansion: number; preserveVertical: boolean };
+  /** CP5 — imported CAD Bodies as BVH intersection candidates. */
+  imported: HybridBody[];
   /** CP2 §11 — 'impact' (default) or 'bounds' (diagnostic render extension). */
   escapeRender: 'impact' | 'bounds';
   eps: number;
@@ -98,11 +102,17 @@ interface BranchState {
   power: number;
   bounce: number;
   medium: Medium;
+  /** CP5 — refractive index / absorption of the current medium. */
+  cadBodyId: string | null;
+  cadN: number;
+  cadAlpha: number;
   branch: number;
   seed: number;
   pathLength: number;
   usedReflector: boolean;
   enteredLgp: boolean;
+  /** CP5 — an imported waveguide was entered (entrance bookkeeping). */
+  enteredCadGuide: boolean;
   internalReflections: number;
   tirCount: number;
   lastSurfaceId: number;
@@ -119,6 +129,7 @@ interface BranchOutcome {
   internalReflections: number;
   usedReflector: boolean;
   enteredLgp: boolean;
+  enteredCadGuide: boolean;
   lastSurfaceId: number;
 }
 
@@ -213,7 +224,7 @@ export class TraceBufferBuilder {
     this.sourceId[i] = source;
     this.interaction[i] = INTERACTION_CODE[interaction] ?? 0;
     this.classification[i] = CLASSIFICATION_CODE[classification] ?? 8;
-    this.medium[i] = medium === 'lgp' ? 1 : 0;
+    this.medium[i] = medium !== 'air' ? 1 : 0;
     this.count = i + 1;
   }
 
@@ -285,7 +296,7 @@ export class MeasureCacheBuilder {
     this.positions[o + 4] = y2;
     this.positions[o + 5] = z2;
     this.power[i] = power;
-    this.medium[i] = medium === 'lgp' ? 1 : 0;
+    this.medium[i] = medium !== 'air' ? 1 : 0;
     this.surfaceId[i] = surfaceId;
     this.classification[i] = classification;
     this.rayIndex[i] = rayIndex;
@@ -525,11 +536,15 @@ function traceEmittedRay(
     power: ray.power,
     bounce: 0,
     medium: 'air',
+    cadBodyId: null,
+    cadN: 0,
+    cadAlpha: 0,
     branch: 0,
     seed,
     pathLength: 0,
     usedReflector: false,
     enteredLgp: false,
+    enteredCadGuide: false,
     internalReflections: 0,
     tirCount: 0,
     lastSurfaceId: -1,
@@ -551,6 +566,7 @@ function traceEmittedRay(
     internalReflections: s.internalReflections,
     usedReflector: s.usedReflector,
     enteredLgp: s.enteredLgp,
+    enteredCadGuide: s.enteredCadGuide,
     lastSurfaceId: s.lastSurfaceId,
   });
 
@@ -583,6 +599,275 @@ function traceEmittedRay(
       }
 
       const hit = intersectScene(scene, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
+      // ---- CP5 §8 — Hybrid intersection: the nearest valid impact wins ------
+      // Analytical candidates (native Parts) and mesh/BVH candidates (imported
+      // CAD Bodies) compete on distance; neither is preferred by construction.
+      const ihit =
+        model.imported.length > 0
+          ? intersectImported(scene, s.px, s.py, s.pz, s.dx, s.dy, s.dz)
+          : null;
+      if (ihit && (!hit || ihit.t < hit.t)) {
+        const body = ihit.body;
+        const roleCode = body.triRole[ihit.triangle];
+        const nOut = ihit.normal;
+        const cosN = s.dx * nOut.x + s.dy * nOut.y + s.dz * nOut.z;
+        const entering = cosN < 0;
+        const incidentAngleDeg = (Math.acos(Math.min(1, Math.abs(cosN))) * 180) / Math.PI;
+        const segStartPower = s.power;
+        const segPathStart = s.pathLength;
+        const alpha = s.medium === 'lgp' ? model.alphaBulk : s.medium === 'cad' ? s.cadAlpha : 0;
+        const incidentPower =
+          s.medium !== 'air' && model.bulkAbsorption
+            ? beerLambert(s.power, alpha, ihit.t)
+            : s.power;
+        absorbedPower += s.power - incidentPower;
+        s.pathLength += ihit.t;
+        s.lastSurfaceId = body.surfaceId;
+        const surfaceRef: SurfaceDef | null =
+          detail != null
+            ? {
+                id: body.surfaceId,
+                label: `${body.label} · CAD face ${body.faceInfo[body.mesh.faceIds[ihit.triangle]]?.faceId ?? '?'}`,
+                kind: 'imported',
+                origin: ihit.point,
+                normal: nOut,
+                uAxis: vec3(0, 0, 1),
+                vAxis: vec3(1, 0, 0),
+                uMin: 0,
+                uMax: 0,
+                vMin: 0,
+                vMax: 0,
+                geometryRevision: 0,
+                partId: body.partId,
+              }
+            : null;
+        const pushImported = (
+          interaction: InteractionType,
+          classification: RayClassification,
+          medium: Medium,
+        ): void => {
+          builder.push(
+            s.px, s.py, s.pz, ihit.point.x, ihit.point.y, ihit.point.z,
+            rayIndex, body.surfaceId, segStartPower, segPathStart,
+            emissionAngleDeg, ray.sourceId, interaction, classification, medium,
+          );
+          measure?.push(
+            s.px, s.py, s.pz, ihit.point.x, ihit.point.y, ihit.point.z,
+            segStartPower, s.medium, body.surfaceId, 0, rayIndex,
+          );
+          segmentCount += 1;
+        };
+
+        // ---- Dielectric CAD Body --------------------------------------------
+        if (roleCode === 1) {
+          const nested = entering && s.medium !== 'air';
+          const foreignExit = !entering && s.cadBodyId !== body.partId;
+          if (nested || foreignExit) {
+            // An ambiguous medium boundary is never resolved by guessing a
+            // normal: the interface is booked as absorption (WO §8).
+            absorbedPower += incidentPower;
+            pushImported('absorption', 'absorbed', s.medium);
+            pushDetail(
+              detail, vec3(s.px, s.py, s.pz), ihit.point, ihit.t, surfaceRef, s.medium,
+              segStartPower, incidentPower, 0, 0, incidentPower, incidentAngleDeg,
+              null, null, s.medium === 'lgp' ? model.nLgp : s.medium === 'cad' ? s.cadN : 1,
+              s.medium === 'lgp' ? model.nLgp : s.medium === 'cad' ? s.cadN : 1, null,
+              'absorption', s.branch,
+            );
+            branchOutcome = finish(s, 'absorbed', body.surfaceId, 0);
+            break;
+          }
+          const n1 = entering
+            ? s.medium === 'lgp'
+              ? model.nLgp
+              : s.medium === 'cad'
+                ? s.cadN
+                : 1
+            : body.refractiveIndex;
+          const n2 = entering ? body.refractiveIndex : 1;
+          const inter = dielectricInteraction(vec3(s.dx, s.dy, s.dz), nOut, n1, n2);
+          const guideCrossing =
+            body.waveguide && entering && body.entranceFaceIndices.has(body.mesh.faceIds[ihit.triangle]);
+          // CP3 §10 applies to the imported entrance face exactly as it does to
+          // the analytical one: expand the transmitted horizontal angle, keep
+          // vertical, keep power. A Face declared as a physical serration
+          // surface disables the equivalent model (effectiveSerration).
+          const transmittedDir =
+            inter.refracted && model.serration.active && guideCrossing
+              ? expandHorizontalDirection(inter.refracted, model.serration.expansion, {
+                  preserveVertical: model.serration.preserveVertical,
+                })
+              : inter.refracted;
+          const reflectedPower = incidentPower * inter.reflectance;
+          const transmittedPower = inter.tir ? 0 : incidentPower * inter.transmittance;
+          const isFirstEntry = guideCrossing && !s.enteredCadGuide;
+          const interaction: InteractionType = inter.tir
+            ? 'tir'
+            : entering
+              ? 'refraction-in'
+              : 'refraction-out';
+          pushImported(interaction, entering ? 'direct-coupling' : 'internal-reflection', s.medium);
+          pushDetail(
+            detail, vec3(s.px, s.py, s.pz), ihit.point, ihit.t, surfaceRef, s.medium,
+            segStartPower, incidentPower, reflectedPower, transmittedPower, 0,
+            inter.incidentAngleDeg, inter.refractionAngleDeg, inter.reflectionAngleDeg,
+            n1, n2, inter.reflectance, interaction, s.branch,
+          );
+          recorder?.segment(
+            s.px, s.py, s.pz, ihit.point.x, ihit.point.y, ihit.point.z,
+            segStartPower, ihit.t, s.medium !== 'air',
+            guideCrossing ? { transmittedPower, isFirstEntry } : undefined,
+          );
+          if (guideCrossing) {
+            branchEnergy.entranceIncident += incidentPower;
+            branchEnergy.entranceReflected += reflectedPower;
+            branchEnergy.entranceTransmitted += transmittedPower;
+            if (isFirstEntry) {
+              branchEnergy.entranceFirstEntry += transmittedPower;
+              branchEnergy.coupledPower += transmittedPower;
+              if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
+              else branchEnergy.coupledDirectPower += transmittedPower;
+            } else {
+              branchEnergy.entranceReEntry += transmittedPower;
+            }
+          }
+
+          const bounce = s.bounce + 1;
+          const seedNext = mixSeed(s.seed, bounce, 0xc4d5);
+          const transmitDominant = transmittedPower > reflectedPower && transmittedDir !== null;
+          const mainDir = transmitDominant && transmittedDir ? transmittedDir : inter.reflected;
+          const mainPower = transmitDominant ? transmittedPower : reflectedPower;
+          const mainMedium: Medium = transmitDominant ? (entering ? 'cad' : 'air') : s.medium;
+          const altDir = transmitDominant ? inter.reflected : transmittedDir;
+          const altPower = transmitDominant ? reflectedPower : transmittedPower;
+          const altMedium: Medium = transmitDominant ? s.medium : entering ? 'cad' : 'air';
+
+          if (altPower > branchFloor && altDir) {
+            stack.push({
+              px: ihit.point.x + altDir.x * model.eps,
+              py: ihit.point.y + altDir.y * model.eps,
+              pz: ihit.point.z + altDir.z * model.eps,
+              dx: altDir.x, dy: altDir.y, dz: altDir.z,
+              power: altPower, bounce, medium: altMedium,
+              cadBodyId: altMedium === 'cad' ? body.partId : null,
+              cadN: altMedium === 'cad' ? body.refractiveIndex : 0,
+              cadAlpha: altMedium === 'cad' ? body.absorptionCoefficient : 0,
+              branch: ++branchCounter,
+              seed: mixSeed(seedNext, 2, 0xc4d5),
+              pathLength: s.pathLength,
+              usedReflector: s.usedReflector,
+              enteredLgp: s.enteredLgp,
+              enteredCadGuide: s.enteredCadGuide || guideCrossing,
+              internalReflections: s.internalReflections + (s.medium === 'cad' && !inter.tir ? 1 : 0),
+              tirCount: s.tirCount + (inter.tir ? 1 : 0),
+              lastSurfaceId: body.surfaceId,
+            });
+          } else if (altPower > 0) {
+            residualPower += altPower;
+          }
+          if (mainPower <= minPower) {
+            if (mainPower > 0) residualPower += mainPower;
+            branchOutcome = finish(s, 'power-threshold', body.surfaceId, 0);
+            break;
+          }
+          s.px = ihit.point.x + mainDir.x * model.eps;
+          s.py = ihit.point.y + mainDir.y * model.eps;
+          s.pz = ihit.point.z + mainDir.z * model.eps;
+          s.dx = mainDir.x; s.dy = mainDir.y; s.dz = mainDir.z;
+          s.power = mainPower;
+          s.bounce = bounce;
+          s.medium = mainMedium;
+          s.cadBodyId = mainMedium === 'cad' ? body.partId : null;
+          s.cadN = mainMedium === 'cad' ? body.refractiveIndex : 0;
+          s.cadAlpha = mainMedium === 'cad' ? body.absorptionCoefficient : 0;
+          s.seed = mixSeed(seedNext, 1, 0xc4d5);
+          s.lastSurfaceId = importedExitSurface(body, nOut);
+          s.enteredCadGuide = s.enteredCadGuide || guideCrossing;
+          s.internalReflections += s.medium === 'cad' && !inter.tir ? 1 : 0;
+          s.tirCount += inter.tir ? 1 : 0;
+          rng = mulberry32(s.seed);
+          continue;
+        }
+
+        // ---- Reflector / Guard / Absorber CAD Body ---------------------------
+        if (roleCode === 3) {
+          absorbedPower += incidentPower;
+          pushImported('absorption', 'absorbed', s.medium);
+          pushDetail(
+            detail, vec3(s.px, s.py, s.pz), ihit.point, ihit.t, surfaceRef, s.medium,
+            segStartPower, incidentPower, 0, 0, incidentPower, incidentAngleDeg,
+            null, null, 1, 1, null, 'absorption', s.branch,
+          );
+          branchOutcome = finish(s, 'absorbed', body.surfaceId, 0);
+          break;
+        }
+        if (roleCode === 2 || roleCode === 4) {
+          const isGuard = roleCode === 4;
+          if (!entering) {
+            // Back side of an opaque housing / reflector shell.
+            absorbedPower += incidentPower;
+            pushImported('absorption', 'absorbed', s.medium);
+            branchOutcome = finish(s, 'absorbed', body.surfaceId, 0);
+            break;
+          }
+          const absorbed = incidentPower * (1 - body.reflectance);
+          const outPower = incidentPower * body.reflectance;
+          absorbedPower += absorbed;
+          if (isGuard) {
+            branchEnergy.guardIncident += incidentPower;
+            branchEnergy.guardAbsorbed += absorbed;
+            branchEnergy.guardReflected += outPower;
+          } else {
+            branchEnergy.reflectorPower += outPower;
+          }
+          const isDiffuseDominant = body.diffuseRatio > 0.5;
+          pushImported(
+            isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
+            isGuard ? 'absorbed' : 'reflector-assisted-coupling',
+            s.medium,
+          );
+          pushDetail(
+            detail, vec3(s.px, s.py, s.pz), ihit.point, ihit.t, surfaceRef, s.medium,
+            segStartPower, incidentPower, outPower, 0, absorbed, incidentAngleDeg,
+            null, incidentAngleDeg, 1, 1, null,
+            isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect', s.branch,
+          );
+          const facing =
+            cosN > 0
+              ? { x: -nOut.x, y: -nOut.y, z: -nOut.z }
+              : { x: nOut.x, y: nOut.y, z: nOut.z };
+          const specDir = {
+            x: s.dx - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.x,
+            y: s.dy - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.y,
+            z: s.dz - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.z,
+          };
+          const diffusePick = rng() < body.diffuseRatio;
+          const mainDir = diffusePick ? orientToHemisphere(sampleLambertian(rng(), rng()), facing) : specDir;
+          if (outPower <= minPower) {
+            if (outPower > 0) residualPower += outPower;
+            branchOutcome = finish(s, 'power-threshold', body.surfaceId, 0);
+            break;
+          }
+          s.px = ihit.point.x + mainDir.x * model.eps;
+          s.py = ihit.point.y + mainDir.y * model.eps;
+          s.pz = ihit.point.z + mainDir.z * model.eps;
+          s.dx = mainDir.x; s.dy = mainDir.y; s.dz = mainDir.z;
+          s.power = outPower;
+          s.bounce += 1;
+          s.medium = 'air';
+          s.cadBodyId = null;
+          s.cadN = 0;
+          s.cadAlpha = 0;
+          s.seed = mixSeed(mixSeed(s.seed, s.bounce, 0x6a5d), 1, 0x6a5d);
+          rng = mulberry32(s.seed);
+          continue;
+        }
+        // A triangle without an optical Role is never intersected (triActive=0);
+        // reaching this point means the Body has no usable role — absorb, don't guess.
+        absorbedPower += incidentPower;
+        branchOutcome = finish(s, 'absorbed', body.surfaceId, 0);
+        break;
+      }
       if (!hit) {
         // CP2 §11 — Impact Position Clipping. A ray that leaves the scene has
         // no further impact; its render segment is not extended. Physics does not
@@ -611,7 +896,7 @@ function traceEmittedRay(
           s.power, s.power, 0, s.power, 0, null, null, null, null, null, null, 'escape',
           s.branch,
         );
-        recorder?.segment(s.px, s.py, s.pz, ex, ey, ez, s.power, t, s.medium === 'lgp');
+        recorder?.segment(s.px, s.py, s.pz, ex, ey, ez, s.power, t, s.medium !== 'air');
         measure?.push(s.px, s.py, s.pz, ex, ey, ez, s.power, s.medium, SURFACE_ID.FREE_SPACE, 0, rayIndex);
         segmentCount++;
         s.pathLength += t;
@@ -625,9 +910,10 @@ function traceEmittedRay(
       const surf = hit.surface;
       const cosOut = s.dx * surf.normal.x + s.dy * surf.normal.y + s.dz * surf.normal.z;
       const incidentAngleDeg = (Math.acos(Math.min(1, Math.abs(cosOut))) * 180) / Math.PI;
+      const mediumAlpha = s.medium === 'lgp' ? model.alphaBulk : s.medium === 'cad' ? s.cadAlpha : 0;
       const incidentPower =
-        s.medium === 'lgp' && model.bulkAbsorption
-          ? beerLambert(s.power, model.alphaBulk, hit.t)
+        s.medium !== 'air' && model.bulkAbsorption
+          ? beerLambert(s.power, mediumAlpha, hit.t)
           : s.power;
       absorbedPower += s.power - incidentPower;
       const segStartPower = s.power;
@@ -671,14 +957,14 @@ function traceEmittedRay(
         pushDetail(
           detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
           segStartPower, incidentPower, reflected, 0, absorbed, incidentAngleDeg,
-          null, incidentAngleDeg, s.medium === 'lgp' ? model.nLgp : 1,
-          s.medium === 'lgp' ? model.nLgp : 1, null,
+          null, incidentAngleDeg, s.medium === 'lgp' ? model.nLgp : s.medium === 'cad' ? s.cadN : 1,
+          s.medium === 'lgp' ? model.nLgp : s.medium === 'cad' ? s.cadN : 1, null,
           reflectFraction > 0 ? 'specular-reflect' : 'absorption',
           s.branch,
         );
         recorder?.segment(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-          segStartPower, hit.t, s.medium === 'lgp',
+          segStartPower, hit.t, s.medium !== 'air',
         );
         measure?.push(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
@@ -752,7 +1038,7 @@ function traceEmittedRay(
         );
         recorder?.segment(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-          segStartPower, hit.t, s.medium === 'lgp',
+          segStartPower, hit.t, s.medium !== 'air',
         );
         measure?.push(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
@@ -795,6 +1081,9 @@ function traceEmittedRay(
         s.power = outPower;
         s.bounce = bounce;
         s.medium = 'air';
+        s.cadBodyId = null;
+        s.cadN = 0;
+        s.cadAlpha = 0;
         s.seed = mixSeed(seedNext, 1, 0x6a5d);
         s.lastSurfaceId = surf.id;
         rng = mulberry32(s.seed);
@@ -842,7 +1131,7 @@ function traceEmittedRay(
         );
         recorder?.segment(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-          segStartPower, hit.t, s.medium === 'lgp',
+          segStartPower, hit.t, s.medium !== 'air',
         );
         measure?.push(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
@@ -866,11 +1155,13 @@ function traceEmittedRay(
             pz: hit.point.z + altDir.z * model.eps,
             dx: altDir.x, dy: altDir.y, dz: altDir.z,
             power: altPower, bounce, medium: 'air',
+            cadBodyId: null, cadN: 0, cadAlpha: 0,
             branch: ++branchCounter,
             seed: mixSeed(seedNext, 2, 0x7a3),
             pathLength: s.pathLength,
             usedReflector: true,
             enteredLgp: s.enteredLgp,
+            enteredCadGuide: s.enteredCadGuide,
             internalReflections: s.internalReflections,
             tirCount: s.tirCount,
             lastSurfaceId: surf.id,
@@ -892,6 +1183,9 @@ function traceEmittedRay(
         s.power = mainPower;
         s.bounce = bounce;
         s.medium = 'air';
+        s.cadBodyId = null;
+        s.cadN = 0;
+        s.cadAlpha = 0;
         s.seed = mixSeed(seedNext, 1, 0x7a3);
         s.usedReflector = true;
         s.lastSurfaceId = surf.id;
@@ -946,7 +1240,7 @@ function traceEmittedRay(
       );
       recorder?.segment(
         s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-        segStartPower, hit.t, s.medium === 'lgp',
+        segStartPower, hit.t, s.medium !== 'air',
         isEntranceCrossing ? { transmittedPower, isFirstEntry } : undefined,
       );
       measure?.push(
@@ -991,11 +1285,15 @@ function traceEmittedRay(
           pz: hit.point.z + altDir.z * model.eps,
           dx: altDir.x, dy: altDir.y, dz: altDir.z,
           power: altPower, bounce, medium: altMedium,
+          cadBodyId: altMedium === 'air' ? null : s.cadBodyId,
+          cadN: altMedium === 'air' ? 0 : s.cadN,
+          cadAlpha: altMedium === 'air' ? 0 : s.cadAlpha,
           branch: ++branchCounter,
           seed: mixSeed(seedNext, 2, 0x1f2e),
           pathLength: s.pathLength,
           usedReflector: s.usedReflector,
           enteredLgp: s.enteredLgp || enterLgp,
+          enteredCadGuide: s.enteredCadGuide,
           internalReflections: nextInternal,
           tirCount: nextTir,
           lastSurfaceId: surf.id,
@@ -1036,8 +1334,9 @@ function traceEmittedRay(
       {
         px: ray.origin.x, py: ray.origin.y, pz: ray.origin.z,
         dx: ray.direction.x, dy: ray.direction.y, dz: ray.direction.z,
-        power: ray.power, bounce: 0, medium: 'air', branch: 0, seed, pathLength: 0,
-        usedReflector: false, enteredLgp: false, internalReflections: 0, tirCount: 0,
+        power: ray.power, bounce: 0, medium: 'air', cadBodyId: null, cadN: 0, cadAlpha: 0,
+        branch: 0, seed, pathLength: 0,
+        usedReflector: false, enteredLgp: false, enteredCadGuide: false, internalReflections: 0, tirCount: 0,
         lastSurfaceId: -1,
       },
       'guarded',
@@ -1060,9 +1359,8 @@ export interface TraceRun {
   detailRays: Map<number, RayPath>;
 }
 
-function buildOpticalModel(project: ProjectFile, options: TraceOptions): OpticalModel {
+function buildOpticalModel(project: ProjectFile, options: TraceOptions, scene: Scene): OpticalModel {
   const reflector = activeReflector(project);
-  const scene = buildScene(project);
   return {
     nLgp: project.materials.lgp.refractiveIndex,
     alphaBulk: project.materials.lgp.absorptionCoefficient,
@@ -1090,6 +1388,7 @@ function buildOpticalModel(project: ProjectFile, options: TraceOptions): Optical
         preserveVertical: project.serration?.preserveVertical !== false,
       };
     })(),
+    imported: scene.imported,
     escapeRender: options.escapeRenderMode ?? 'impact',
     eps: NUMERIC.SELF_INTERSECTION_EPS,
     minPowerAbs: options.minPowerAbs ?? project.simulation.minPowerAbs ?? NUMERIC.MIN_POWER_ABS,
@@ -1111,10 +1410,11 @@ export function traceRays(
   project: ProjectFile,
   rays: EmittedRay[],
   options: TraceOptions = {},
+  importedMeshes: Record<string, ImportedMeshData | undefined> = {},
 ): TraceRun {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const scene = buildScene(project);
-  const model = buildOpticalModel(project, options);
+  const scene = buildScene(project, importedMeshes);
+  const model = buildOpticalModel(project, options, scene);
   const seed = options.seed ?? project.simulation.randomSeed;
   const builder = new TraceBufferBuilder(Math.max(4096, rays.length * 6));
   const byClassification = Object.fromEntries(

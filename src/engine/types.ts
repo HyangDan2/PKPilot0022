@@ -70,7 +70,7 @@ export type InteractionType =
   | 'escape'
   | 'termination';
 
-export type Medium = 'air' | 'lgp';
+export type Medium = 'air' | 'lgp' | 'cad';
 
 export interface SurfaceRef {
   id: number;

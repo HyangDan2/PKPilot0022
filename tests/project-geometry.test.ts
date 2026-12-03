@@ -108,7 +108,7 @@ describe('P0 project schema', () => {
     expect(r.reflectance).toBe(0.98);
     expect(p.shading.length).toBe(2);
     expect(p.simulation.rayCount).toBe(10000);
-    expect(p.schemaVersion).toBe('1.2.0');
+    expect(p.schemaVersion).toBe('1.3.0');
     expect(p.parts.length).toBeGreaterThanOrEqual(1);
     expect(p.parts.find((part) => part.kind === 'lgp')?.id).toBe('part-lgp');
     expect(p.metadata.engine).toBe('GEISLI Engine v1.0');

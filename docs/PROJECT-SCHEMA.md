@@ -1,9 +1,9 @@
-# LUMINÉA Project JSON — Schema 1.2.0 (RC2 + R2 CAD)
+# LUMINÉA Project JSON — Schema 1.3.0 (RC2 + R2 CAD CP1~CP6)
 
 프로젝트 파일은 Geometry · Material · Source · Reflector · Shading · Simulation · Analysis의 단일
 정본(single source of truth)입니다. 물리 엔진과 3D 뷰포트가 **같은 객체**를 참조합니다.
 
-- `schemaVersion`은 필수이며 현재 지원 버전은 `1.0.0`(RC1), `1.1.0`(RC2), `1.2.0`(R2 CAD)입니다.
+- `schemaVersion`은 필수이며 현재 지원 버전은 `1.0.0`(RC1), `1.1.0`(RC2), `1.2.0`(R2 CAD CP1~CP3), `1.3.0`(R2 CAD CP4~CP6)입니다.
 - 스키마는 append-only로 진화합니다. 필드명과 Surface ID는 변경하지 않습니다.
 - RC1 파일은 Import 시 RC2로 자동 마이그레이션되며, RC1 필드는 파일에 그대로 남습니다(§RC2 마이그레이션).
 - 파일 확장자: `.json` (UI: 프로젝트 → 프로젝트 JSON 저장/불러오기)
@@ -330,7 +330,7 @@ theta_deg,phi_deg,relative_intensity
 | `kind` | `lgp \| led-array \| led \| reflector \| guard-upper \| guard-lower \| guard-rear \| guard-end \| guard-left \| guard-right \| imported` | Part 종류 |
 | `geometrySource` | `native \| imported` | 형상 출처 |
 | `native` | `{ primitive: 'box', sizeMm: {x,y,z}, surface: 'planar'\|'serration'\|'lenticular' }` | Native 형상 |
-| `cad` | `{ sourceFile, bodyId, units: 'mm', hash }` | Imported STEP 참조 (CP4) |
+| `cad` | `{ sourceFile, bodyId, units: 'mm', hash, faceMapping: 'preserved'\|'unavailable', faces, bboxMm, sourceUnit }` | Imported STEP 참조 (CP4) |
 | `transform` | `{ positionMm: {x,y,z}, rotationDeg: {x,y,z} }` | 배치 |
 | `geometryRevision` | integer ≥ 1 | 치수/Transform/형상 변경 시에만 증가 |
 | `material` | string | 재질 preset id |
@@ -338,8 +338,24 @@ theta_deg,phi_deg,relative_intensity
 | `opticalProperties` | `{ refractiveIndex?, absorptionCoefficient?, reflectance?, diffuseRatio?, absorptance? }` | 광학 속성 (변경해도 revision 불변) |
 | `enabled` / `visible` | boolean | 광학 ON/OFF · 표시 |
 | `instanceOf` / `lightSourceId` | string / integer | LED 인스턴스가 공유하는 배열 Part · 광원 ID |
+| `faceRoles` | `Array<{ faceId, role, surface? }>` | Imported Body의 Face별 Optical Role override (CP5) |
+| `emitters` | `Array<{ faceId, enabled, powerW, origin, direction, uAxis, vAxis, uSizeMm, vSizeMm, halfAngleDeg }>` | LED Emitter 발광 Face (CP5) |
 
 마이그레이션: 1.0.0/1.1.0 파일에는 `parts`가 없으므로 legacy section에서 1회 생성한다(Part 14개).
+
+### `cadSources[]` — Import한 STEP 원문 (schema 1.3.0, CP4/CP6)
+
+| 필드 | 타입 | 설명 |
+| --- | --- | --- |
+| `hash` | string | STEP 원문 해시 — `Part.cad.hash`와 동일한 기하 identity |
+| `fileName` | string | 가져온 파일명 |
+| `stepText` | string | STEP 교환문 원문 (앱 재시작 후 B-Rep 재해석용) |
+| `importedAt` | ISO string | 가져온 시각 |
+| `bodyCount` | integer | 분리된 CAD Body 수 |
+| `unit` / `schema` | string | 파일 선언 단위 · AP242/AP214 |
+
+`.luminea.zip`은 같은 교환을 `assembly.step`으로도 저장한다. `cadSources`가 없는 Imported Part는 로드 시
+경고하고, CAD Worker에서 B-Rep을 다시 만들 수 없다.
 
 ### `serration` — Effective Serration (CP3)
 

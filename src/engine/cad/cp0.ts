@@ -68,6 +68,8 @@ export interface NamedAssemblyWrite {
   names: string[];
   /** Every part name appears as a STEP PRODUCT id/name in the written file. */
   namesPreserved: boolean;
+  /** The exchange text (CP4 Export returns it to the app for download). */
+  text: string;
 }
 
 export interface Cp0Check {
@@ -288,6 +290,7 @@ export function writeNamedAssemblyStep(
       bytes: buffer.byteLength,
       names: parts.map((p) => p.name),
       namesPreserved: parts.every((p) => new RegExp(`PRODUCT\\s*\\(\\s*'${p.name}'`).test(text)),
+      text,
     };
   } finally {
     try {

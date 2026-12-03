@@ -2,13 +2,15 @@ import { GUARD_SURFACE_ID, NUMERIC, SURFACE_ID, SURFACE_LABEL } from './constant
 import type { ProjectFile } from './project';
 import { activeLed, activeReflector, activeShading } from './project';
 import { enabledGuardParts, guardSurface, lgpPart } from './parts';
+import { buildHybridBodies } from './cad/imported';
+import type { HybridBody, ImportedMeshData } from './cad/imported';
 import type { Vec3 } from './types';
 import { vec3 } from './vec3';
 
 export interface SurfaceDef {
   id: number;
   label: string;
-  kind: 'lgp' | 'reflector' | 'shading' | 'guard';
+  kind: 'lgp' | 'reflector' | 'shading' | 'guard' | 'imported';
   /** A point on the plane. */
   origin: Vec3;
   /** Outward normal (unit). */
@@ -52,6 +54,18 @@ export interface Scene {
   bounds: { min: Vec3; max: Vec3; center: Vec3; radius: number };
   /** CP2 — enabled Guards and their optical coefficients. */
   guards: GuardDef[];
+  /** CP5 — imported CAD Bodies as mesh/BVH intersection candidates. */
+  imported: HybridBody[];
+  /** CP5 — imported Parts left out of the simulation, with the reason. */
+  hybridExcluded: Array<{ partId: string; name: string; reason: string }>;
+}
+
+export interface HybridHit {
+  t: number;
+  body: HybridBody;
+  triangle: number;
+  point: Vec3;
+  normal: Vec3;
 }
 
 export interface Hit {
@@ -65,14 +79,25 @@ export interface Hit {
  * very same Scene, so the rendered geometry and the physics geometry cannot
  * diverge.
  */
-export function buildScene(project: ProjectFile): Scene {
+export function buildScene(
+  project: ProjectFile,
+  importedMeshes: Record<string, ImportedMeshData | undefined> = {},
+): Scene {
   const { length: L, width: W, thickness: T } = project.geometry.lgp;
   const hw = W / 2;
   const ht = T / 2;
   type SurfaceSeed = Omit<SurfaceDef, 'geometryRevision' | 'partId'>;
   const surf: SurfaceSeed[] = [];
-  const lgpRevision = lgpPart(project)?.geometryRevision ?? 1;
-  const reflectorRevision = project.parts.find((p) => p.kind === 'reflector')?.geometryRevision ?? 1;
+  const lgpPartConfig = lgpPart(project);
+  const lgpRevision = lgpPartConfig?.geometryRevision ?? 1;
+  const reflectorPart = project.parts.find((p) => p.kind === 'reflector');
+  const reflectorRevision = reflectorPart?.geometryRevision ?? 1;
+  // CP4 §5 — a Part replaced by STEP geometry is traced by the hybrid solver,
+  // so its analytical surfaces must leave the scene (they would double-hit at
+  // the same coordinates). Shading / Reflector boundary conditions stay as they
+  // describe a plane, not a Part body.
+  const lgpImported = lgpPartConfig?.geometrySource === 'imported';
+  const reflectorImported = reflectorPart?.geometrySource === 'imported';
 
   // 1 — entrance face X = 0 (outward normal -X)
   surf.push({
@@ -256,8 +281,7 @@ export function buildScene(project: ProjectFile): Scene {
   }
 
   const bmin = vec3(minX, -yExtent, zMin);
-  const bmax = vec3(maxX, yExtent, zMax);
-  for (const g of guardBounds) {
+  const bmax = vec3(maxX, yExtent, zMax);  for (const g of guardBounds) {
     if (g.x < bmin.x) bmin.x = g.x;
     if (g.y < bmin.y) bmin.y = g.y;
     if (g.z < bmin.z) bmin.z = g.z;
@@ -265,12 +289,29 @@ export function buildScene(project: ProjectFile): Scene {
     if (g.y > bmax.y) bmax.y = g.y;
     if (g.z > bmax.z) bmax.z = g.z;
   }
+  // CP5 — imported Bodies enlarge the scene bound and the escape box.
+  const hybrid = buildHybridBodies(project, importedMeshes);
+  for (const body of hybrid.bodies) {
+    for (let i = 0; i < body.mesh.positions.length; i += 3) {
+      const x = body.mesh.positions[i];
+      const y = body.mesh.positions[i + 1];
+      const z = body.mesh.positions[i + 2];
+      if (x < bmin.x) bmin.x = x;
+      if (y < bmin.y) bmin.y = y;
+      if (z < bmin.z) bmin.z = z;
+      if (x > bmax.x) bmax.x = x;
+      if (y > bmax.y) bmax.y = y;
+      if (z > bmax.z) bmax.z = z;
+    }
+  }
   const center = vec3((bmin.x + bmax.x) / 2, 0, (bmin.z + bmax.z) / 2);
   const radius =
     0.5 * Math.hypot(bmax.x - bmin.x, bmax.y - bmin.y, bmax.z - bmin.z) || 20;
 
   const surfaces: SurfaceDef[] = [
-    ...surf.map((s) => ({
+    ...surf
+      .filter((s) => !(lgpImported && s.kind === 'lgp') && !(reflectorImported && s.kind === 'reflector'))
+      .map((s) => ({
       ...s,
       geometryRevision: s.id === SURFACE_ID.REFLECTOR ? reflectorRevision : lgpRevision,
       partId: s.id === SURFACE_ID.REFLECTOR ? 'part-reflector' : 'part-lgp',
@@ -290,6 +331,8 @@ export function buildScene(project: ProjectFile): Scene {
     topFaceStartX: topStart,
     bounds: { min: bmin, max: bmax, center, radius },
     guards,
+    imported: hybrid.bodies,
+    hybridExcluded: hybrid.excluded,
   };
 }
 
@@ -340,6 +383,34 @@ export function intersectScene(
   for (let i = 0; i < surfaces.length; i++) {
     const h = intersectSurface(ox, oy, oz, dx, dy, dz, surfaces[i]);
     if (h && h.t > minT && (!best || h.t < best.t)) best = h;
+  }
+  return best;
+}
+
+/**
+ * CP5 — nearest mesh/BVH hit across every imported Body. The analytical and the
+ * hybrid candidates are compared by distance in the tracer; each keeps its own
+ * surface description (plane vs triangle).
+ */
+export function intersectImported(
+  scene: Scene,
+  ox: number, oy: number, oz: number,
+  dx: number, dy: number, dz: number,
+  minT = NUMERIC.PARALLEL_EPS,
+): HybridHit | null {
+  let best: HybridHit | null = null;
+  for (const body of scene.imported) {
+    const hit = body.bvh.intersect(ox, oy, oz, dx, dy, dz, minT, body.triActive);
+    if (!hit) continue;
+    if (!best || hit.t < best.t) {
+      best = {
+        t: hit.t,
+        body,
+        triangle: hit.triangle,
+        point: hit.point,
+        normal: hit.normal,
+      };
+    }
   }
   return best;
 }

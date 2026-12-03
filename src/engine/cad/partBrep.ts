@@ -43,7 +43,7 @@ export interface PartMeshData {
 
 const DEG = Math.PI / 180;
 
-function applyTransform(oc: OcctApi, shape: TopoDS_Shape, part: PartConfig): TopoDS_Shape {
+export function applyPartTransform(oc: OcctApi, shape: TopoDS_Shape, part: PartConfig): TopoDS_Shape {
   let current = shape;
   const rot = part.transform.rotationDeg;
   const axes: Array<[number, number, number, number]> = [
@@ -82,7 +82,7 @@ export function buildPartShape(oc: OcctApi, part: PartConfig): TopoDS_Shape {
   const centred = centredOp.Shape();
   centredOp.delete();
   shift.delete();
-  return applyTransform(oc, centred, part);
+  return applyPartTransform(oc, centred, part);
 }
 
 /**

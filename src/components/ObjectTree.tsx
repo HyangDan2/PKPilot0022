@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { activeLed, activeReflector } from '../engine/project';
 import type { ProjectFile } from '../engine/project';
-import { PART_LABEL, isGuardKind } from '../engine/parts';
+import { PART_LABEL, isGuardKind, unassignedImportedParts } from '../engine/parts';
 import { effectiveSerration } from '../engine/serration';
 import type { ObjectSelection } from '../state/types';
 
@@ -40,6 +40,7 @@ export function ObjectTree({ project, selection, onSelect, onNavigate, onCreateP
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
   const serration = effectiveSerration(project);
+  const unassigned = unassignedImportedParts(project);
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [
@@ -102,8 +103,12 @@ export function ObjectTree({ project, selection, onSelect, onNavigate, onCreateP
         .map<Row>((part) => ({
           key: `part-${part.id}`,
           label: part.name,
-          summary: `${part.enabled ? `ON · R ${Math.round((part.opticalProperties.reflectance ?? 0) * 100)}%` : 'OFF'}${
-            part.geometrySource === 'imported' ? ' · STEP' : ''
+          summary: `${part.enabled ? 'ON' : 'OFF'} · ${
+            part.geometrySource === 'imported'
+              ? part.opticalRole === 'non-optical'
+                ? 'STEP · 광학 미할당 (제외)'
+                : `STEP · ${part.opticalRole}`
+              : `R ${Math.round((part.opticalProperties.reflectance ?? 0) * 100)}%`
           } · ${PART_LABEL[part.kind]}`,
           depth: 1,
           selection: { kind: 'part', partId: part.id },
@@ -221,6 +226,12 @@ export function ObjectTree({ project, selection, onSelect, onNavigate, onCreateP
           </button>
         ))}
       </div>
+      {unassigned.length > 0 && (
+        <div className="tree-foot warn" data-testid="unassigned-imported">
+          광학 미할당 Imported Part {unassigned.length}개 — 시뮬레이션에서 제외됩니다. Part를 선택해 Optical Role을
+          지정하세요.
+        </div>
+      )}
       <div className="tree-foot">
         객체를 선택하면 Property Drawer가 열립니다. 선택 해제 시 Viewport가 넓어집니다.
       </div>

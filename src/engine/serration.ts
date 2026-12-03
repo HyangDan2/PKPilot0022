@@ -31,7 +31,12 @@ export interface EffectiveSerrationState {
 export function effectiveSerration(project: ProjectFile): EffectiveSerrationState {
   const config = project.serration;
   const lgp = lgpPart(project);
-  const surface = lgp?.native?.surface ?? 'planar';
+  // Native: the Part's inner-surface model. Imported (CP4): a physical surface
+  // is declared by the Optical Role of a specific B-Rep Face.
+  const importedSurface = lgp?.geometrySource === 'imported'
+    ? (lgp.faceRoles ?? []).find((f) => f.surface && f.surface !== 'planar')?.surface ?? 'planar'
+    : 'planar';
+  const surface = lgp?.native?.surface ?? importedSurface;
   const referenceFullAngleDeg = config.referenceFullAngleDeg ?? 60;
   const expansion = Math.max(1, Math.min(4, config.horizontalExpansion ?? 2));
   const targetFullAngleDeg = config.targetFullAngleDeg ?? referenceFullAngleDeg * expansion;

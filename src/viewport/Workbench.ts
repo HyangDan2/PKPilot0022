@@ -36,11 +36,13 @@ import {
   Vector2,
   Vector3,
   WebGLRenderer,
+  WireframeGeometry,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { resolveDetectors } from '../engine/detector';
 import { buildScene } from '../engine/geometry';
-import { isGuardKind } from '../engine/parts';
+import { isGuardKind, lgpPart } from '../engine/parts';
+import type { ImportedMeshData } from '../engine/cad/imported';
 import { snapDetectorX } from '../engine/remeasure';
 import type { Scene } from '../engine/geometry';
 import type { ProjectFile } from '../engine/project';
@@ -179,6 +181,8 @@ export class Workbench {
   private raf = 0;
   private theme: ThemeName = 'light';
   private project: ProjectFile | null = null;
+  /** CP4 — world-space tessellation of imported Parts, keyed by Part ID. */
+  private importedMeshes: Record<string, ImportedMeshData | undefined> = {};
   private opticalScene: Scene | null = null;
   private settings: ViewSettings = {
     projection: 'perspective',
@@ -320,6 +324,12 @@ export class Workbench {
 
   setProject(project: ProjectFile): void {
     this.project = project;
+    this.buildGeometry();
+  }
+
+  /** CP4/CP5 — imported CAD Bodies (world-space tessellation from the Worker). */
+  setImportedMeshes(meshes: Record<string, ImportedMeshData | undefined>): void {
+    this.importedMeshes = meshes;
     this.buildGeometry();
   }
 
@@ -545,6 +555,7 @@ export class Workbench {
     const size = new Vector3(max.x - min.x, max.y - min.y, max.z - min.z);
     const center = new Vector3((min.x + max.x) / 2, 0, 0);
 
+    const lgpReplaced = lgpPart(this.project)?.geometrySource === 'imported';
     const lgpGeo = new BoxGeometry(size.x, size.y, size.z);
     const lgpMat = new MeshPhongMaterial({
       color: palette.lgp,
@@ -561,18 +572,21 @@ export class Workbench {
     lgp.userData.object = 'lgp';
     lgp.position.copy(center);
     lgp.renderOrder = 1;
-    lgp.visible = this.settings.showLgp;
-    this.geometryGroup.add(lgp);
+    lgp.visible = this.settings.showLgp && !lgpReplaced;
+    if (!lgpReplaced) this.geometryGroup.add(lgp);
+    else lgpGeo.dispose();
 
     const edgeMat = new LineBasicMaterial({
       color: palette.lgpEdge,
       transparent: true,
       opacity: 0.85,
     });
-    const lgpEdges = new LineSegments(new EdgesGeometry(lgpGeo), edgeMat);
-    lgpEdges.position.copy(center);
-    lgpEdges.renderOrder = 2;
-    this.geometryGroup.add(lgpEdges);
+    if (!lgpReplaced) {
+      const lgpEdges = new LineSegments(new EdgesGeometry(lgpGeo), edgeMat);
+      lgpEdges.position.copy(center);
+      lgpEdges.renderOrder = 2;
+      this.geometryGroup.add(lgpEdges);
+    }
     this.buildDetectors(palette);
     this.buildParts(palette);
 
@@ -727,7 +741,39 @@ export class Workbench {
   private buildParts(palette: Palette): void {
     if (!this.project || !this.settings.showGuards) return;
     for (const part of this.project.parts) {
-      if (!part.visible || !part.native) continue;
+      if (!part.visible) continue;
+      if (part.geometrySource === 'imported' && part.cad) {
+        const data = this.importedMeshes[part.id];
+        if (data && data.revision === part.geometryRevision && data.positions.length > 0) {
+          const geo = new BufferGeometry();
+          geo.setAttribute('position', new Float32BufferAttribute(data.positions, 3));
+          const mat = new MeshPhongMaterial({
+            color: palette.guard,
+            emissive: new Color(palette.guard),
+            emissiveIntensity: this.theme === 'dark' ? 0.2 : 0.08,
+            transparent: true,
+            opacity: part.enabled ? (this.theme === 'dark' ? 0.3 : 0.22) : 0.08,
+            side: DoubleSide,
+            depthWrite: false,
+          });
+          const mesh = new Mesh(geo, mat);
+          mesh.userData.object = `part:${part.id}`;
+          mesh.renderOrder = 2;
+          this.geometryGroup.add(mesh);
+          const wire = new LineSegments(
+            new WireframeGeometry(geo),
+            new LineBasicMaterial({
+              color: palette.guard,
+              transparent: true,
+              opacity: part.enabled ? 0.55 : 0.2,
+            }),
+          );
+          wire.userData.object = `part:${part.id}`;
+          this.geometryGroup.add(wire);
+        }
+        continue;
+      }
+      if (!part.native) continue;
       if (!isGuardKind(part.kind) && part.kind !== 'imported') continue;
       const size = part.native.sizeMm;
       const geo = new BoxGeometry(size.x, size.y, size.z);
