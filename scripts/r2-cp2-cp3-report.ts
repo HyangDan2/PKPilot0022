@@ -136,11 +136,22 @@ const main = (): void => {
   console.log(
     `Power: initial ${w(serrated.energy.initial)} · entrance transmitted ${w(serrated.energy.entrance.transmitted)} (OFF ${w(plain.energy.entrance.transmitted)}) · balance ${(serrated.energy.relativeError * 100).toExponential(2)} %`,
   );
+  // Mixing: the same design, 3,000 rays, two uniformity thresholds.
+  for (const threshold of [0.5, 0.6]) {
+    const offCase = createDefaultProject();
+    offCase.serration.enabled = false;
+    offCase.analysis.uniformityThreshold = threshold;
+    const onCase = createDefaultProject();
+    onCase.serration.enabled = true;
+    onCase.analysis.uniformityThreshold = threshold;
+    const offKpi = computeKpi(trace(offCase, 3000), offCase);
+    const onKpi = computeKpi(trace(onCase, 3000), onCase);
+    console.log(
+      `Mixing distance (U ≥ ${threshold}): OFF ${offKpi.mixing.distanceMm?.toFixed(2) ?? 'not reached'} mm → ON ${onKpi.mixing.distanceMm?.toFixed(2) ?? 'not reached'} mm · ROI-end uniformity ${offKpi.uniformity?.uniformity?.toFixed(3) ?? '—'} → ${onKpi.uniformity?.uniformity?.toFixed(3) ?? '—'}`,
+    );
+  }
   const plainKpi = computeKpi(plain, base);
   const serratedKpi = computeKpi(serrated, serration);
-  console.log(
-    `Mixing distance: OFF ${plainKpi.mixing.distanceMm ?? 'not reached'} mm → ON ${serratedKpi.mixing.distanceMm ?? 'not reached'} mm`,
-  );
   console.log(
     `YZ detector guided power: OFF ${w(plainKpi.guidedPower)} → ON ${w(serratedKpi.guidedPower)}`,
   );

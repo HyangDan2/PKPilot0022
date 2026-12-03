@@ -10,6 +10,7 @@
 | CAD B-Rep | Worker에서 지연 로드, 커널 로드 **474 ms**, 14 Part 동기화 **27 ms**, 이후 변경분만 rebuild, **STEP write 0** |
 | Guard ON/OFF (2,000 rays) | 총 광유출 **4.919 → 2.659 W (−45.9 %)**, Guard 흡수 1.625 W, 에너지 수지 1.6e-12 % |
 | Serration ON/OFF (300 rays) | 입광 수평각 p50 **17.1° → 34.0°**, p75 **26.5° → 53.0°** (정확히 ×2), 입광 투과 파워 동일, 수직각 유지 |
+| Serration Mixing (3,000 rays, U ≥ 0.5) | Mixing distance **22.03 → 4.22 mm**, ROI-end uniformity **0.611 → 0.680** |
 | Detector Cache | 동일 위치 Cache 재계측 = Live(net 4.08999 W), 100개 Drag 위치 **4.9 ms/위치**, 재추적 0회 |
 | 앱 번들 | 851 kB (WASM 22.9 MB는 `assets/replicad_single-*.wasm` 별도, 첫 화면 무영향) |
 
@@ -99,6 +100,8 @@ Top leakage가 증가하는 것은 Guard가 측면 유출을 상부 채널로 �
 - 실측 단일 광선 θ=20°: OFF 13.27° → ON 26.54° (정확히 ×2). 수직 30°는 OFF/ON 동일.
 - 300 rays 분포: 수평 |θ| p25 8.4→16.8°, p50 17.1→34.0°, p75 26.5→53.0°, p90 34.3→68.2°.
 - 입광 투과 파워 OFF/ON 동일(4.36648 W), 에너지 수지 1.6e-12 % — 광파워 보존 확인.
+- Mixing 변화(3,000 rays, 기본 배광 H/V 60°, U ≥ 0.5): Mixing distance **22.03 mm → 4.22 mm**,
+  ROI-end uniformity **0.611 → 0.680** (U ≥ 0.6: 24.84 mm → 7.97 mm). 광확산 확장으로 혼합이 빨라진다.
 - LGP 입광면이 `serration`/`lenticular` Physical CAD Surface이면 등가 모델은 자동 OFF(이중 계산 금지, UI에 사유 표시).
 
 ## 4. 검증
