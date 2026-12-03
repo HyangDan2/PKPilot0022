@@ -8,6 +8,8 @@ import { StatusBar } from './components/StatusBar';
 import { TraceSetupPanel } from './components/TraceSetupPanel';
 import { computeKpi } from './engine/analysis';
 import { activeLed, cloneProject, createDefaultProject } from './engine/project';
+import { createPart, reconcileParts, setPartFlags } from './engine/parts';
+import { remeasureDetector } from './engine/remeasure';
 import type { ProjectFile } from './engine/project';
 import { defaultSweepConfig } from './engine/sweep';
 import type { SweepConfig, SweepResult } from './engine/sweep';
@@ -64,7 +66,14 @@ const download = (filename: string, content: BlobPart, type: string): void => {
 };
 
 export default function App() {
-  const [project, setProject] = useState<ProjectFile>(() => loadAutosave()?.project ?? createDefaultProject());
+  const [project, setProject] = useState<ProjectFile>(() => {
+    const initial = loadAutosave()?.project ?? createDefaultProject();
+    // CP1 — the Part model and the legacy sections are reconciled once on load.
+    reconcileParts(initial);
+    return initial;
+  });
+  // CP3 — Interactive Detector drag preview (cache re-measurement, no re-trace).
+  const [detectorPreview, setDetectorPreview] = useState<{ detectorId: string; position: number } | null>(null);
   const [revision, setRevision] = useState(0);
   const [theme, setTheme] = useState<ThemeName>(() => {
     const stored = localStorage.getItem(THEME_KEY);
@@ -105,6 +114,12 @@ export default function App() {
   const traceStatus = resultStatus(traceRecord, project, revision);
   const sweepStatus = resultStatus(sweepRecord, project, revision);
   const kpi = useMemo(() => (result ? computeKpi(result, project) : null), [result, project]);
+  const previewGrid = useMemo(() => {
+    if (!result || !detectorPreview) return null;
+    return remeasureDetector(project, result.measurement, detectorPreview.detectorId, {
+      position: detectorPreview.position,
+    });
+  }, [result, project, detectorPreview]);
   const stale = traceStatus === 'stale';
 
   // --- persistence ---------------------------------------------------------
@@ -145,6 +160,9 @@ export default function App() {
     setProject((prev) => {
       const draft = cloneProject(prev);
       fn(draft);
+      // CP1 — single mutation boundary between the Part model and the R1
+      // legacy sections (geometry.lgp / lightSources / reflectors).
+      reconcileParts(draft, prev);
       draft.metadata.modifiedAt = new Date().toISOString();
       return draft;
     });
@@ -199,6 +217,7 @@ export default function App() {
           });
           setPaths([]);
           setRaySelection(null);
+          setDetectorPreview(null);
           setMessage(
             job.cancelled
               ? `취소됨 · ${job.result.summary.rays.toLocaleString()} rays 완료`
@@ -312,6 +331,8 @@ export default function App() {
       if (pick.object && workspace === 'design') {
         if (pick.object.startsWith('detector:')) {
           setObjectSelection({ kind: 'detector', detectorId: pick.object.split(':')[1] });
+        } else if (pick.object.startsWith('part:')) {
+          setObjectSelection({ kind: 'part', partId: pick.object.slice('part:'.length) });
         } else {
           const kind =
             pick.object === 'lgp'
@@ -369,6 +390,25 @@ export default function App() {
       });
     },
     [workspace, mode, project, paths, result, worker.actions, findSegmentIndex],
+  );
+
+  // --- CP3 interactive detector ----------------------------------------------
+  const handleDetectorDrag = useCallback(
+    (detectorId: string, position: number, commit: boolean) => {
+      setDetectorPreview({ detectorId, position });
+      if (!commit) return;
+      update((p) => {
+        const detector = p.detectors.find((d) => d.id === detectorId);
+        if (detector) {
+          detector.position = Math.round(position * 1000) / 1000;
+          detector.autoPosition = false;
+        }
+      });
+      setMessage(
+        `Detector ${detectorId} → ${position.toFixed(2)} mm · 캐시 재계측 (Heatmap/Profile 갱신, Run은 전체 해석)`,
+      );
+    },
+    [update],
   );
 
   // --- exports -------------------------------------------------------------
@@ -584,6 +624,14 @@ export default function App() {
                   }
                 }}
                 onNavigate={() => setMobilePanel('none')}
+                onCreatePart={() => {
+                  update((p) => void createPart(p));
+                  setMessage('새 CAD Part를 추가했습니다 — Property Drawer에서 치수와 광학 속성을 지정하세요.');
+                }}
+                onTogglePart={(partId, enabled) => {
+                  update((p) => setPartFlags(p, partId, { enabled }));
+                  setMessage(`Part ${partId} ${enabled ? 'ON' : 'OFF'} — 재해석이 필요합니다.`);
+                }}
               />
             ) : (
               <TraceSetupPanel
@@ -634,6 +682,7 @@ export default function App() {
               onInstance={(instance) => {
                 workbenchRef.current = instance;
               }}
+              onDetectorDrag={handleDetectorDrag}
               status={status}
             />
             {workspace === 'trace' && (
@@ -670,6 +719,9 @@ export default function App() {
               onMessage={setMessage}
               onExportDetector={exportDetectorMap}
               onExportKpi={exportKpi}
+              previewGrid={previewGrid}
+              previewPosition={detectorPreview?.position ?? null}
+              onClearPreview={() => setDetectorPreview(null)}
             />
           )}
 

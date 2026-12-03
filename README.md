@@ -10,12 +10,31 @@ LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이�
 | --- | --- |
 | Project ID | PKPilot0022 |
 | Engine | GEISLI Engine v1.0 |
-| Release (this branch) | **R1.0.0-rc.2 — WO-R1-RC2 + Addendum Rev.1 (Release Candidate)** |
+| Release (this branch) | **R1.0.0-rc.2** + **R2 CAD PoC CP1~CP3** (`feat/r2-poc-cad`, Schema 1.2.0) |
 | Branch | `fix/r1-rc2-qualification` (base: `feat/r1-optical-workbench`) |
 | Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest |
 | Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`) |
 
 ---
+
+## R2 CAD PoC — CP1~CP3 (this branch)
+
+- **Part-based CAD model** — LGP · LED Array(+개별 LED instance) · Reflector · 6 Optical Guard ·
+  Imported CAD Part가 독립 Part(`parts[]`, Schema 1.2.0)이며, CAD B-Rep · Rendering Mesh ·
+  Optical Intersection이 하나의 Geometry Revision을 참조합니다. 치수/Transform 변경만 revision을 올리고,
+  광학 속성 변경은 Tessellation을 다시 하지 않습니다.
+- **Native Part B-Rep** — OpenCascade WASM은 CAD 패널을 열 때 Worker에서 지연 로드되고, B-Rep은 커널에
+  유지됩니다(STEP 재생성/재파싱 없음, `STEP write 0`).
+- **Optical Guard** — 6면 Guard ON/OFF, 반사율·확산반사·흡수. Guard ON에서 총 광유출 −45.9 %(2,000 rays 실측),
+  에너지 수지 1e-12 수준. Guard는 기본 OFF.
+- **Impact Position Clipping** — 렌더 Segment는 실제 Impact에서 끝나고 무한 연장은 표시하지 않습니다.
+  Detector 관측·물리 종료는 렌더 클리핑과 분리됩니다.
+- **Interactive Detector** — Viewport Drag/Gizmo/Snap/숫자 입력, Drag 중에는 Trace Cache 재계측으로
+  Heatmap·Profile 즉시 갱신(재추적 없음, 4.9 ms/위치).
+- **Effective Serration** — 평면 입광부 수평각 ×2(60°→120°), 수직각 유지, 광파워 보존. Physical serration
+  CAD Surface와는 동시 적용하지 않습니다.
+
+자세한 실측·제약: [`docs/CAD-CP1-CP3.md`](docs/CAD-CP1-CP3.md) · CP0: [`docs/CAD-CP0-STEP-POC.md`](docs/CAD-CP0-STEP-POC.md)
 
 ## RC2 highlights
 

@@ -25,12 +25,16 @@ export type ObjectSelectionKind =
   | 'shading'
   | 'detectors'
   | 'detector'
+  | 'part'
+  | 'serration'
   | 'solver'
   | 'analysis';
 
 export interface ObjectSelection {
   kind: ObjectSelectionKind;
   detectorId?: string;
+  /** CP1 — selected CAD Part (guards, imported parts, …). */
+  partId?: string;
 }
 
 export interface SingleRayConfig {
@@ -76,6 +80,7 @@ export const DEFAULT_VIEW: ViewSettings = {
   showShading: true,
   showLgp: true,
   showDetectors: true,
+  showGuards: true,
   sectionEnabled: false,
   sectionX: 15,
   colorMode: 'emission-angle',

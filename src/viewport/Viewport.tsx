@@ -16,6 +16,8 @@ interface ViewportProps {
   legend: LegendSpec;
   onPick: (pick: { rayIndex: number | null; segmentIndex: number | null; object?: string } | null) => void;
   onInstance: (instance: Workbench | null) => void;
+  /** CP3 — detector drag: preview while moving, commit on release. */
+  onDetectorDrag?: (detectorId: string, position: number, commit: boolean) => void;
   status: string;
 }
 
@@ -41,12 +43,15 @@ export function Viewport({
   legend,
   onPick,
   onInstance,
+  onDetectorDrag,
   status,
 }: ViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const workbenchRef = useRef<Workbench | null>(null);
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
+  const detectorDragRef = useRef(onDetectorDrag);
+  detectorDragRef.current = onDetectorDrag;
   const [objectsOpen, setObjectsOpen] = useState(false);
 
   useEffect(() => {
@@ -56,6 +61,9 @@ export function Viewport({
     workbench.onPick((pick) => {
       if (!pick) pickRef.current(null);
       else pickRef.current(pick);
+    });
+    workbench.setDetectorDragHandler((id, position, commit) => {
+      detectorDragRef.current?.(id, position, commit);
     });
     onInstance(workbench);
     return () => {
@@ -237,6 +245,7 @@ export function Viewport({
                 ['showReflector', 'Reflector'],
                 ['showShading', 'Shading'],
                 ['showDetectors', 'Detectors'],
+                ['showGuards', 'Guards / Parts'],
                 ['showGrid', 'Grid'],
                 ['showAxes', 'Axes'],
                 ['showLabels', 'Labels'],
@@ -258,7 +267,9 @@ export function Viewport({
       </div>
 
       <div className="vp-chip">{status}</div>
-      <div className="vp-hint">드래그 회전 · 휠 줌 · 우클릭 팬 · 광선/객체 클릭 선택</div>
+      <div className="vp-hint">
+        드래그 회전 · 휠 줌 · 우클릭 팬 · 광선/객체 클릭 선택 · Detector 면을 드래그하면 위치가 이동합니다
+      </div>
       <div className="vp-legend">
         <Legend spec={legend} />
       </div>

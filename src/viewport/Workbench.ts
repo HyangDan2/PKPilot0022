@@ -40,6 +40,8 @@ import {
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { resolveDetectors } from '../engine/detector';
 import { buildScene } from '../engine/geometry';
+import { isGuardKind } from '../engine/parts';
+import { snapDetectorX } from '../engine/remeasure';
 import type { Scene } from '../engine/geometry';
 import type { ProjectFile } from '../engine/project';
 import type { RayPath, TraceBuffer } from '../engine/types';
@@ -67,6 +69,8 @@ export interface ViewSettings {
   showLgp: boolean;
   /** Non-invasive detector planes in the viewport. */
   showDetectors: boolean;
+  /** Optical Guard / imported Part bodies in the viewport (CP2). */
+  showGuards: boolean;
   /** X section / clipping plane. */
   sectionEnabled: boolean;
   sectionX: number;
@@ -99,6 +103,7 @@ const THEME = {
     led: 0xffe2a8,
     ledCore: 0xffb020,
     shading: 0xd97706,
+    guard: 0x7d8596,
     text: 0x4c4a60,
     selected: 0x111827,
     marker: 0x6438d6,
@@ -113,6 +118,7 @@ const THEME = {
     led: 0xffe2a8,
     ledCore: 0xffa726,
     shading: 0xfbbf24,
+    guard: 0x64748b,
     text: 0xb7b3d0,
     selected: 0xffffff,
     marker: 0xc4b5fd,
@@ -129,6 +135,7 @@ type Palette = {
   led: number;
   ledCore: number;
   shading: number;
+  guard: number;
   text: number;
   selected: number;
   marker: number;
@@ -185,6 +192,7 @@ export class Workbench {
     showShading: true,
     showLgp: true,
     showDetectors: true,
+    showGuards: true,
     sectionEnabled: false,
     sectionX: 15,
     colorMode: 'emission-angle',
@@ -201,6 +209,19 @@ export class Workbench {
     maxDistance: 1,
     sources: 5,
   };
+  private detectorMeshes = new Map<string, { mesh: Mesh; border: LineSegments }>();
+  private detectorDrag: {
+    id: string;
+    axis: 0 | 1 | 2;
+    startPosition: number;
+    startX: number;
+    startY: number;
+    mmPerPx: number;
+    screenX: number;
+    screenY: number;
+    position: number;
+  } | null = null;
+  private detectorDragHandler: ((id: string, position: number, commit: boolean) => void) | null = null;
   private visibleSegments: Uint32Array = new Uint32Array(0);
   private visibleRaySet = new Set<number>();
   private pickHandler: ((pick: PickResult | null) => void) | null = null;
@@ -311,6 +332,7 @@ export class Workbench {
       previous.showShading !== settings.showShading ||
       previous.showLgp !== settings.showLgp ||
       previous.showDetectors !== settings.showDetectors ||
+      previous.showGuards !== settings.showGuards ||
       previous.showLabels !== settings.showLabels
     ) {
       this.buildGeometry();
@@ -389,6 +411,11 @@ export class Workbench {
 
   setPickHandler(handler: (pick: PickResult | null) => void): void {
     this.pickHandler = handler;
+  }
+
+  /** CP3 — a detector drag previews from the trace cache and commits on release. */
+  setDetectorDragHandler(handler: ((id: string, position: number, commit: boolean) => void) | null): void {
+    this.detectorDragHandler = handler;
   }
 
   resize(): void {
@@ -547,6 +574,7 @@ export class Workbench {
     lgpEdges.renderOrder = 2;
     this.geometryGroup.add(lgpEdges);
     this.buildDetectors(palette);
+    this.buildParts(palette);
 
     // Reflector
     if (scene.reflector && this.settings.showReflector) {
@@ -628,6 +656,7 @@ export class Workbench {
   }
 
   private buildDetectors(palette: Palette): void {
+    this.detectorMeshes.clear();
     if (!this.project || !this.settings.showDetectors) return;
     const detectors = resolveDetectors(this.project).filter((d) => d.enabled);
     for (const d of detectors) {
@@ -674,6 +703,71 @@ export class Workbench {
       border.quaternion.copy(mesh.quaternion);
       border.renderOrder = 5;
       this.detectorGroup.add(border);
+      this.detectorMeshes.set(d.id, { mesh, border });
+
+      // Translation gizmo along the detector normal: the plane can be grabbed
+      // either on its body or on this arrow (CP3 §9).
+      const arrow = new ArrowHelper(
+        axisVector(d.axis),
+        mesh.position.clone(),
+        4,
+        color,
+        1.2,
+        0.7,
+      );
+      arrow.userData.object = `detector:${d.id}`;
+      arrow.traverse((child) => {
+        child.userData.object = `detector:${d.id}`;
+      });
+      this.detectorGroup.add(arrow);
+    }
+  }
+
+  /** Build the Guard / imported Part bodies (CP2). */
+  private buildParts(palette: Palette): void {
+    if (!this.project || !this.settings.showGuards) return;
+    for (const part of this.project.parts) {
+      if (!part.visible || !part.native) continue;
+      if (!isGuardKind(part.kind) && part.kind !== 'imported') continue;
+      const size = part.native.sizeMm;
+      const geo = new BoxGeometry(size.x, size.y, size.z);
+      const mat = new MeshPhongMaterial({
+        color: palette.guard,
+        emissive: new Color(palette.guard),
+        emissiveIntensity: this.theme === 'dark' ? 0.2 : 0.08,
+        transparent: true,
+        opacity: part.enabled ? (this.theme === 'dark' ? 0.3 : 0.22) : 0.08,
+        side: DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new Mesh(geo, mat);
+      mesh.userData.object = `part:${part.id}`;
+      mesh.position.set(
+        part.transform.positionMm.x,
+        part.transform.positionMm.y,
+        part.transform.positionMm.z,
+      );
+      mesh.rotation.set(
+        (part.transform.rotationDeg.x * Math.PI) / 180,
+        (part.transform.rotationDeg.y * Math.PI) / 180,
+        (part.transform.rotationDeg.z * Math.PI) / 180,
+      );
+      mesh.renderOrder = 2;
+      this.geometryGroup.add(mesh);
+      const border = new LineSegments(
+        new EdgesGeometry(geo),
+        new LineBasicMaterial({
+          color: palette.guard,
+          transparent: true,
+          opacity: part.enabled ? 0.85 : 0.3,
+        }),
+      );
+      border.position.copy(mesh.position);
+      border.rotation.copy(mesh.rotation);
+      border.renderOrder = 3;
+      this.geometryGroup.add(border);
+      // Clicking a Guard selects the Part.
+      border.userData.object = `part:${part.id}`;
     }
   }
 
@@ -852,8 +946,63 @@ export class Workbench {
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => {
       this.pointerStart = { x: e.clientX, y: e.clientY };
+      const rect = el.getBoundingClientRect();
+      const hit = this.pickDetectorAt(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+      if (!hit) return;
+      const entry = this.detectorMeshes.get(hit.id);
+      if (!entry) return;
+      // Screen-space direction of +1 mm along the detector normal.
+      const p0 = entry.mesh.position.clone().project(this.camera);
+      const p1 = entry.mesh.position.clone().add(axisVector(hit.axis)).project(this.camera);
+      const sx = ((p1.x - p0.x) / 2) * rect.width;
+      const sy = (-(p1.y - p0.y) / 2) * rect.height;
+      const len = Math.hypot(sx, sy) || 1;
+      this.detectorDrag = {
+        id: hit.id,
+        axis: hit.axis,
+        startPosition: hit.position,
+        startX: e.clientX,
+        startY: e.clientY,
+        mmPerPx: 1 / len,
+        screenX: sx / len,
+        screenY: sy / len,
+        position: hit.position,
+      };
+      if (this.controls) this.controls.enabled = false;
+      el.setPointerCapture?.(e.pointerId);
     });
+    el.addEventListener('pointermove', (e) => {
+      const drag = this.detectorDrag;
+      if (!drag || !this.project) return;
+      const px =
+        (e.clientX - drag.startX) * drag.screenX + (e.clientY - drag.startY) * drag.screenY;
+      const raw = drag.startPosition + px * drag.mmPerPx;
+      // Snap to geometry (LGP faces, shading edge, Guard planes) within 0.4 mm.
+      const snapped = snapDetectorX(this.project, raw, 0.4);
+      const limit = this.project.geometry.lgp.length * 2;
+      const position = Math.max(-limit, Math.min(limit, snapped.x));
+      drag.position = position;
+      const entry = this.detectorMeshes.get(drag.id);
+      if (entry) {
+        const key = drag.axis === 0 ? 'x' : drag.axis === 1 ? 'y' : 'z';
+        entry.mesh.position[key] = position;
+        entry.border.position[key] = position;
+      }
+      this.detectorDragHandler?.(drag.id, position, false);
+    });
+    const finishDrag = (): void => {
+      const drag = this.detectorDrag;
+      if (!drag) return;
+      this.detectorDrag = null;
+      if (this.controls) this.controls.enabled = true;
+      this.detectorDragHandler?.(drag.id, drag.position, true);
+    };
     el.addEventListener('pointerup', (e) => {
+      if (this.detectorDrag) {
+        finishDrag();
+        this.pointerStart = null;
+        return;
+      }
       if (!this.pointerStart) return;
       const moved = Math.abs(e.clientX - this.pointerStart.x) + Math.abs(e.clientY - this.pointerStart.y);
       this.pointerStart = null;
@@ -864,6 +1013,27 @@ export class Workbench {
       const pick = this.pick(x, y, rect.width, rect.height);
       this.pickHandler?.(pick);
     });
+    el.addEventListener('pointercancel', () => finishDrag());
+  }
+
+  private pickDetectorAt(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+  ): { id: string; axis: 0 | 1 | 2; position: number } | null {
+    if (!this.project || !this.settings.showDetectors) return null;
+    const ndc = new Vector2((x / width) * 2 - 1, -(y / height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.detectorGroup.children, true);
+    for (const hit of hits) {
+      const key = hit.object.userData?.object as string | undefined;
+      if (!key?.startsWith('detector:')) continue;
+      const id = key.slice('detector:'.length);
+      const detector = resolveDetectors(this.project).find((d) => d.id === id);
+      if (detector) return { id, axis: detector.axis, position: detector.position };
+    }
+    return null;
   }
 
   private pick(x: number, y: number, width: number, height: number): PickResult | null {

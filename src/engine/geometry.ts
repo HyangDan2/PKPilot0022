@@ -1,13 +1,14 @@
-import { NUMERIC, SURFACE_ID, SURFACE_LABEL } from './constants';
+import { GUARD_SURFACE_ID, NUMERIC, SURFACE_ID, SURFACE_LABEL } from './constants';
 import type { ProjectFile } from './project';
 import { activeLed, activeReflector, activeShading } from './project';
+import { enabledGuardParts, guardSurface, lgpPart } from './parts';
 import type { Vec3 } from './types';
 import { vec3 } from './vec3';
 
 export interface SurfaceDef {
   id: number;
   label: string;
-  kind: 'lgp' | 'reflector' | 'shading';
+  kind: 'lgp' | 'reflector' | 'shading' | 'guard';
   /** A point on the plane. */
   origin: Vec3;
   /** Outward normal (unit). */
@@ -19,6 +20,20 @@ export interface SurfaceDef {
   uMax: number;
   vMin: number;
   vMax: number;
+  /** Geometry Revision of the Part this surface belongs to (CP1 §2). */
+  geometryRevision: number;
+  /** Part that owns the surface. */
+  partId?: string;
+}
+
+/** Optical guard present in the scene (CP2 §7). */
+export interface GuardDef {
+  partId: string;
+  surfaceId: number;
+  label: string;
+  reflectance: number;
+  diffuseRatio: number;
+  absorptance: number;
 }
 
 export interface BoxBounds {
@@ -35,6 +50,8 @@ export interface Scene {
   /** Effective top-face start along X (shading masks the top face in physical mode). */
   topFaceStartX: number;
   bounds: { min: Vec3; max: Vec3; center: Vec3; radius: number };
+  /** CP2 — enabled Guards and their optical coefficients. */
+  guards: GuardDef[];
 }
 
 export interface Hit {
@@ -52,7 +69,10 @@ export function buildScene(project: ProjectFile): Scene {
   const { length: L, width: W, thickness: T } = project.geometry.lgp;
   const hw = W / 2;
   const ht = T / 2;
-  const surf: SurfaceDef[] = [];
+  type SurfaceSeed = Omit<SurfaceDef, 'geometryRevision' | 'partId'>;
+  const surf: SurfaceSeed[] = [];
+  const lgpRevision = lgpPart(project)?.geometryRevision ?? 1;
+  const reflectorRevision = project.parts.find((p) => p.kind === 'reflector')?.geometryRevision ?? 1;
 
   // 1 — entrance face X = 0 (outward normal -X)
   surf.push({
@@ -201,11 +221,62 @@ export function buildScene(project: ProjectFile): Scene {
   const zMin = Math.min(-ht - (reflConfig.enabled ? reflConfig.airGap : 0), -ht);
   const zMax = Math.max(ht, ht);
 
+  // CP2 — Optical Guards (§7). Only enabled Guards enter the optical scene;
+  // a disabled Guard is absent from both the renderer and the intersection solver.
+  const guards: GuardDef[] = [];
+  const guardSurfaces: SurfaceDef[] = [];
+  const guardBounds: Vec3[] = [];
+  for (const part of enabledGuardParts(project)) {
+    const plane = guardSurface(part);
+    const surfaceId = GUARD_SURFACE_ID[part.kind];
+    if (!plane || surfaceId == null) continue;
+    const props = part.opticalProperties;
+    const reflectance = Math.max(0, Math.min(1, props.reflectance ?? 0.85));
+    const diffuseRatio = Math.max(0, Math.min(1, props.diffuseRatio ?? 0));
+    guards.push({
+      partId: part.id,
+      surfaceId,
+      label: part.name,
+      reflectance,
+      diffuseRatio,
+      absorptance: Math.max(0, 1 - reflectance),
+    });
+    guardSurfaces.push({
+      id: surfaceId,
+      label: part.name,
+      kind: 'guard',
+      ...plane,
+      geometryRevision: part.geometryRevision,
+      partId: part.id,
+    });
+    guardBounds.push(
+      vec3(plane.origin.x - Math.abs(plane.uAxis.x) * plane.uMax, plane.origin.y - Math.abs(plane.vAxis.y) * plane.vMax, plane.origin.z),
+      vec3(plane.origin.x + Math.abs(plane.uAxis.x) * plane.uMax, plane.origin.y + Math.abs(plane.vAxis.y) * plane.vMax, plane.origin.z),
+    );
+  }
+
   const bmin = vec3(minX, -yExtent, zMin);
   const bmax = vec3(maxX, yExtent, zMax);
+  for (const g of guardBounds) {
+    if (g.x < bmin.x) bmin.x = g.x;
+    if (g.y < bmin.y) bmin.y = g.y;
+    if (g.z < bmin.z) bmin.z = g.z;
+    if (g.x > bmax.x) bmax.x = g.x;
+    if (g.y > bmax.y) bmax.y = g.y;
+    if (g.z > bmax.z) bmax.z = g.z;
+  }
   const center = vec3((bmin.x + bmax.x) / 2, 0, (bmin.z + bmax.z) / 2);
   const radius =
     0.5 * Math.hypot(bmax.x - bmin.x, bmax.y - bmin.y, bmax.z - bmin.z) || 20;
+
+  const surfaces: SurfaceDef[] = [
+    ...surf.map((s) => ({
+      ...s,
+      geometryRevision: s.id === SURFACE_ID.REFLECTOR ? reflectorRevision : lgpRevision,
+      partId: s.id === SURFACE_ID.REFLECTOR ? 'part-reflector' : 'part-lgp',
+    })),
+    ...guardSurfaces,
+  ];
 
   return {
     lgp: {
@@ -213,11 +284,12 @@ export function buildScene(project: ProjectFile): Scene {
       max: vec3(L, hw, ht),
       center: vec3(L / 2, 0, 0),
     },
-    surfaces: surf,
+    surfaces,
     reflector,
     shading,
     topFaceStartX: topStart,
     bounds: { min: bmin, max: bmax, center, radius },
+    guards,
   };
 }
 

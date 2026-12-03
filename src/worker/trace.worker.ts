@@ -17,6 +17,7 @@ import type { TraceOptions } from '../engine/tracer';
 import { RAY_CLASSIFICATIONS } from '../engine/types';
 import type {
   EnergyReport,
+  MeasureSegmentCache,
   RayClassification,
   RayCountSummary,
   RayPath,
@@ -45,6 +46,7 @@ function concatBuffer(parts: Part[]): TraceBuffer {
     sourceId: new Uint16Array(count),
     interaction: new Uint8Array(count),
     classification: new Uint8Array(count),
+    medium: new Uint8Array(count),
   };
   let cursor = 0;
   for (const p of parts) {
@@ -59,7 +61,38 @@ function concatBuffer(parts: Part[]): TraceBuffer {
     out.sourceId.set(b.sourceId, cursor);
     out.interaction.set(b.interaction, cursor);
     out.classification.set(b.classification, cursor);
+    out.medium.set(b.medium, cursor);
     cursor += b.count;
+  }
+  return out;
+}
+
+function concatMeasurement(parts: TraceResult[]): MeasureSegmentCache {
+  const count = parts.reduce((a, p) => a + p.measurement.count, 0);
+  const out: MeasureSegmentCache = {
+    rays: parts.reduce((a, p) => a + p.measurement.rays, 0),
+    totalRays: parts.reduce((a, p) => a + p.measurement.totalRays, 0),
+    count,
+    positions: new Float32Array(count * 6),
+    power: new Float32Array(count),
+    medium: new Uint8Array(count),
+    surfaceId: new Uint16Array(count),
+    classification: new Uint8Array(count),
+    rayIndex: new Uint32Array(count),
+    sourceId: new Uint16Array(count),
+  };
+  let cursor = 0;
+  for (const p of parts) {
+    const m = p.measurement;
+    if (!m.count) continue;
+    out.positions.set(m.positions, cursor * 6);
+    out.power.set(m.power, cursor);
+    out.medium.set(m.medium, cursor);
+    out.surfaceId.set(m.surfaceId, cursor);
+    out.classification.set(m.classification, cursor);
+    out.rayIndex.set(m.rayIndex, cursor);
+    out.sourceId.set(m.sourceId, cursor);
+    cursor += m.count;
   }
   return out;
 }
@@ -76,6 +109,9 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     coupledDirectPower: 0,
     coupledReflectorPower: 0,
     reflectorPower: 0,
+    guardIncident: 0,
+    guardAbsorbed: 0,
+    guardReflected: 0,
     topLeakage: 0,
     bottomLeakage: 0,
     sideLeakage: 0,
@@ -95,6 +131,9 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.coupledDirectPower += p.energy.coupledDirectPower;
     acc.coupledReflectorPower += p.energy.coupledReflectorPower;
     acc.reflectorPower += p.energy.reflectorPower;
+    acc.guardIncident += p.energy.guard?.incident ?? 0;
+    acc.guardAbsorbed += p.energy.guard?.absorbed ?? 0;
+    acc.guardReflected += p.energy.guard?.reflected ?? 0;
     acc.topLeakage += p.energy.topLeakage;
     acc.bottomLeakage += p.energy.bottomLeakage;
     acc.sideLeakage += p.energy.sideLeakage;
@@ -104,7 +143,17 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.accounted += p.energy.accounted;
   }
   const balanceError = acc.initial - acc.accounted;
-  const { entranceIncident, entranceReflected, entranceTransmitted, entranceFirstEntry, entranceReEntry, ...rest } = acc;
+  const {
+    entranceIncident,
+    entranceReflected,
+    entranceTransmitted,
+    entranceFirstEntry,
+    entranceReEntry,
+    guardIncident,
+    guardAbsorbed,
+    guardReflected,
+    ...rest
+  } = acc;
   return {
     ...rest,
     entrance: {
@@ -114,6 +163,7 @@ function mergeEnergy(parts: Part[]): EnergyReport {
       firstEntry: entranceFirstEntry,
       reEntry: entranceReEntry,
     },
+    guard: { incident: guardIncident, absorbed: guardAbsorbed, reflected: guardReflected },
     balanceError,
     relativeError: acc.initial > 0 ? balanceError / acc.initial : 0,
   };
@@ -183,6 +233,7 @@ async function runDistribution(job: Extract<WorkerRequest, { type: 'distribution
       },
       buffer: concatBuffer(parts),
       detection: withConvergence(parts, job.project),
+      measurement: concatMeasurement(parts),
     },
     paths: [],
     cancelled: false,
@@ -241,6 +292,7 @@ function emptyResult(
     },
     buffer: concatBuffer(parts),
     detection: mergeDetectionResult(parts, project),
+    measurement: concatMeasurement(parts),
   };
 }
 

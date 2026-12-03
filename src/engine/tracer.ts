@@ -8,9 +8,11 @@ import type { EmittedRay } from './emission';
 import { beerLambert, dielectricInteraction, sampleLambertian } from './optics';
 import { activeLed, activeReflector, activeShading } from './project';
 import type { ProjectFile } from './project';
+import { effectiveSerration, expandHorizontalDirection } from './serration';
 import type {
   EnergyReport,
   InteractionType,
+  MeasureSegmentCache,
   Medium,
   RayClassification,
   RayCountSummary,
@@ -46,6 +48,18 @@ export interface TraceOptions {
    * browser memory (computed rays and rendered rays are separate concerns).
    */
   bufferStride?: number;
+  /**
+   * CP3 — cache every N-th ray for the Interactive Detector. Energy and the
+   * detector accumulators always use every ray; this only caps the retained
+   * path cache.
+   */
+  measurementStride?: number;
+  /**
+   * CP2 §11 — a ray that leaves the scene has no further impact. Its render
+   * segment is not extended by default ('impact'); 'bounds' is a diagnostic
+   * mode that draws the path clipped at the scene bound instead.
+   */
+  escapeRenderMode?: 'impact' | 'bounds';
   onProgress?: (done: number, total: number) => void;
   shouldCancel?: () => boolean;
 }
@@ -61,6 +75,12 @@ interface OpticalModel {
     absorptance: number;
     reflectance: number;
   } | null;
+  /** CP2 — Guard coefficient per surface id. */
+  guards: Map<number, { reflectance: number; diffuseRatio: number }>;
+  /** CP3 — Effective Serration at the planar entrance. */
+  serration: { active: boolean; expansion: number; preserveVertical: boolean };
+  /** CP2 §11 — 'impact' (default) or 'bounds' (diagnostic render extension). */
+  escapeRender: 'impact' | 'bounds';
   eps: number;
   minPowerAbs: number;
   minPowerFraction: number;
@@ -114,6 +134,7 @@ export class TraceBufferBuilder {
   sourceId: Uint16Array;
   interaction: Uint8Array;
   classification: Uint8Array;
+  medium: Uint8Array;
 
   constructor(capacity = 16384) {
     this.positions = new Float32Array(capacity * 6);
@@ -125,6 +146,7 @@ export class TraceBufferBuilder {
     this.sourceId = new Uint16Array(capacity);
     this.interaction = new Uint8Array(capacity);
     this.classification = new Uint8Array(capacity);
+    this.medium = new Uint8Array(capacity);
   }
 
   private capacity(): number {
@@ -154,6 +176,7 @@ export class TraceBufferBuilder {
     this.sourceId = grow(this.sourceId, 1);
     this.interaction = grow(this.interaction, 1);
     this.classification = grow(this.classification, 1);
+    this.medium = grow(this.medium, 1);
   }
 
   push(
@@ -171,6 +194,7 @@ export class TraceBufferBuilder {
     source: number,
     interaction: InteractionType,
     classification: RayClassification,
+    medium: Medium,
   ): void {
     this.ensure(1);
     const i = this.count;
@@ -189,6 +213,7 @@ export class TraceBufferBuilder {
     this.sourceId[i] = source;
     this.interaction[i] = INTERACTION_CODE[interaction] ?? 0;
     this.classification[i] = CLASSIFICATION_CODE[classification] ?? 8;
+    this.medium[i] = medium === 'lgp' ? 1 : 0;
     this.count = i + 1;
   }
 
@@ -208,6 +233,82 @@ export class TraceBufferBuilder {
       sourceId: this.sourceId.slice(0, this.count),
       interaction: this.interaction.slice(0, this.count),
       classification: this.classification.slice(0, this.count),
+      medium: this.medium.slice(0, this.count),
+    };
+  }
+}
+
+/** Append-only cache of traced segments for detector re-measurement (CP3). */
+export class MeasureCacheBuilder {
+  count = 0;
+  rays = 0;
+  currentSource = 0;
+  positions = new Float32Array(4096 * 6);
+  power = new Float32Array(4096);
+  medium = new Uint8Array(4096);
+  surfaceId = new Uint16Array(4096);
+  classification = new Uint8Array(4096);
+  rayIndex = new Uint32Array(4096);
+  sourceId = new Uint16Array(4096);
+
+  push(
+    x1: number, y1: number, z1: number,
+    x2: number, y2: number, z2: number,
+    power: number,
+    medium: Medium,
+    surfaceId: number,
+    classification: number,
+    rayIndex: number,
+  ): void {
+    if (this.count >= this.power.length) {
+      const cap = this.power.length * 2;
+      const grow = <T extends Float32Array | Uint8Array | Uint16Array | Uint32Array>(src: T, mult = 1): T => {
+        const Ctor = src.constructor as new (n: number) => T;
+        const dst = new Ctor(cap * mult);
+        dst.set(src as unknown as ArrayLike<number>);
+        return dst;
+      };
+      this.positions = grow(this.positions, 6);
+      this.power = grow(this.power);
+      this.medium = grow(this.medium);
+      this.surfaceId = grow(this.surfaceId);
+      this.classification = grow(this.classification);
+      this.rayIndex = grow(this.rayIndex);
+      this.sourceId = grow(this.sourceId);
+    }
+    const i = this.count;
+    const o = i * 6;
+    this.positions[o] = x1;
+    this.positions[o + 1] = y1;
+    this.positions[o + 2] = z1;
+    this.positions[o + 3] = x2;
+    this.positions[o + 4] = y2;
+    this.positions[o + 5] = z2;
+    this.power[i] = power;
+    this.medium[i] = medium === 'lgp' ? 1 : 0;
+    this.surfaceId[i] = surfaceId;
+    this.classification[i] = classification;
+    this.rayIndex[i] = rayIndex;
+    this.sourceId[i] = this.currentSource;
+    this.count = i + 1;
+  }
+
+  backfillClassification(fromIndex: number, code: number): void {
+    for (let i = fromIndex; i < this.count; i++) this.classification[i] = code;
+  }
+
+  finalize(totalRays: number): MeasureSegmentCache {
+    return {
+      rays: this.rays,
+      totalRays,
+      count: this.count,
+      positions: this.positions.slice(0, this.count * 6),
+      power: this.power.slice(0, this.count),
+      medium: this.medium.slice(0, this.count),
+      surfaceId: this.surfaceId.slice(0, this.count),
+      classification: this.classification.slice(0, this.count),
+      rayIndex: this.rayIndex.slice(0, this.count),
+      sourceId: this.sourceId.slice(0, this.count),
     };
   }
 }
@@ -237,6 +338,49 @@ const escapeDistance = (scene: Scene, p: Vec3): number => {
   const d = Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z);
   return Math.max(10, scene.bounds.radius * 3 - d);
 };
+
+/** Distance at which a ray leaves the scene bounding box (finite clip, render only). */
+function boxExitDistance(scene: Scene, p: Vec3, d: Vec3): number {
+  const { min, max } = scene.bounds;
+  let t = Infinity;
+  const axes: Array<[number, number, number, number]> = [
+    [p.x, d.x, min.x, max.x],
+    [p.y, d.y, min.y, max.y],
+    [p.z, d.z, min.z, max.z],
+  ];
+  for (const [o, dir, lo, hi] of axes) {
+    if (Math.abs(dir) < 1e-12) continue;
+    const t1 = (lo - o) / dir;
+    const t2 = (hi - o) / dir;
+    const exit = Math.max(t1, t2);
+    if (exit >= 0) t = Math.min(t, exit);
+  }
+  return Number.isFinite(t) ? Math.max(t, 0) : 0;
+}
+
+/** Rotate a cosine-weighted sample (around +Z) into the hemisphere of `normal`. */
+function orientToHemisphere(dir: Vec3, normal: Vec3): Vec3 {
+  const nl = Math.hypot(normal.x, normal.y, normal.z) || 1;
+  const n = { x: normal.x / nl, y: normal.y / nl, z: normal.z / nl };
+  const helper = Math.abs(n.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
+  let t = {
+    x: helper.y * n.z - helper.z * n.y,
+    y: helper.z * n.x - helper.x * n.z,
+    z: helper.x * n.y - helper.y * n.x,
+  };
+  const tl = Math.hypot(t.x, t.y, t.z) || 1;
+  t = { x: t.x / tl, y: t.y / tl, z: t.z / tl };
+  const b = {
+    x: n.y * t.z - n.z * t.y,
+    y: n.z * t.x - n.x * t.z,
+    z: n.x * t.y - n.y * t.x,
+  };
+  return {
+    x: t.x * dir.x + b.x * dir.y + n.x * dir.z,
+    y: t.y * dir.x + b.y * dir.y + n.y * dir.z,
+    z: t.z * dir.x + b.z * dir.y + n.z * dir.z,
+  };
+}
 
 interface SegmentDetailSink {
   segments: RaySegment[];
@@ -302,6 +446,9 @@ interface BranchEnergy {
   coupledDirectPower: number;
   coupledReflectorPower: number;
   reflectorPower: number;
+  guardIncident: number;
+  guardAbsorbed: number;
+  guardReflected: number;
   entranceIncident: number;
   entranceReflected: number;
   entranceTransmitted: number;
@@ -318,10 +465,16 @@ function traceEmittedRay(
   builder: TraceBufferBuilder,
   detail: SegmentDetailSink | null,
   recorder: DetectorRecorder | null,
+  measure: MeasureCacheBuilder | null,
   shouldCancel?: () => boolean,
 ): { outcome: BranchOutcome; segments: number; energy: BranchEnergy; absorbed: number; residual: number } {
   const emissionAngleDeg = (Math.acos(Math.min(1, Math.max(-1, ray.direction.x))) * 180) / Math.PI;
   const minPower = Math.max(model.minPowerAbs, model.minPowerFraction * ray.power);
+  // Branch floor: a split branch below this share of the ray's own power is
+  // booked as residual instead of being traced. Without it an (almost) closed
+  // diffuse cavity spawns an exponential tree of 1e-6 branches that never
+  // reaches the power threshold within the segment budget.
+  const branchFloor = Math.max(minPower, 0.001 * ray.power);
   const stack: BranchState[] = [];
   let absorbedPower = 0;
   let residualPower = 0;
@@ -338,6 +491,9 @@ function traceEmittedRay(
     coupledDirectPower: 0,
     coupledReflectorPower: 0,
     reflectorPower: 0,
+    guardIncident: 0,
+    guardAbsorbed: 0,
+    guardReflected: 0,
     entranceIncident: 0,
     entranceReflected: 0,
     entranceTransmitted: 0,
@@ -428,21 +584,35 @@ function traceEmittedRay(
 
       const hit = intersectScene(scene, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
       if (!hit) {
+        // CP2 §11 — Impact Position Clipping. A ray that leaves the scene has
+        // no further impact; its render segment is not extended. Physics does not
+        // stop here: the detector observation and the measurement cache still
+        // see the real (bounded) propagation, because rendering and physics
+        // termination are separate concerns.
         const t = escapeDistance(scene, vec3(s.px, s.py, s.pz));
         const ex = s.px + s.dx * t;
         const ey = s.py + s.dy * t;
         const ez = s.pz + s.dz * t;
-        builder.push(
-          s.px, s.py, s.pz, ex, ey, ez,
-          rayIndex, SURFACE_ID.FREE_SPACE, s.power, s.pathLength,
-          emissionAngleDeg, ray.sourceId, 'escape', 'side-leakage',
-        );
+        if (model.escapeRender === 'bounds' || segmentCount === 0) {
+          // No impact at all: the only truthful render is the path clipped at the
+          // scene bound (there is no impact position to end on).
+          const tRender = Math.min(t, boxExitDistance(scene, vec3(s.px, s.py, s.pz), vec3(s.dx, s.dy, s.dz)));
+          builder.push(
+            s.px, s.py, s.pz,
+            s.px + s.dx * tRender, s.py + s.dy * tRender, s.pz + s.dz * tRender,
+            rayIndex, SURFACE_ID.FREE_SPACE, s.power, s.pathLength,
+            emissionAngleDeg, ray.sourceId, 'escape', 'side-leakage', s.medium,
+          );
+        }
+        // The Ray Inspector keeps the bounded escape leg: it is real propagation
+        // (physics), just not a rendered ray extension (CP2 §11 separation).
         pushDetail(
           detail, vec3(s.px, s.py, s.pz), vec3(ex, ey, ez), t, null, s.medium,
           s.power, s.power, 0, s.power, 0, null, null, null, null, null, null, 'escape',
           s.branch,
         );
         recorder?.segment(s.px, s.py, s.pz, ex, ey, ez, s.power, t, s.medium === 'lgp');
+        measure?.push(s.px, s.py, s.pz, ex, ey, ez, s.power, s.medium, SURFACE_ID.FREE_SPACE, 0, rayIndex);
         segmentCount++;
         s.pathLength += t;
         s.px = ex;
@@ -496,6 +666,7 @@ function traceEmittedRay(
           rayIndex, surf.id, segStartPower, segPathStart,
           emissionAngleDeg, ray.sourceId,
           reflectFraction > 0 ? 'specular-reflect' : 'absorption', 'absorbed',
+          s.medium,
         );
         pushDetail(
           detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
@@ -508,6 +679,10 @@ function traceEmittedRay(
         recorder?.segment(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
           segStartPower, hit.t, s.medium === 'lgp',
+        );
+        measure?.push(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          segStartPower, s.medium, surf.id, 0, rayIndex,
         );
         segmentCount++;
         s.lastSurfaceId = surf.id;
@@ -527,6 +702,105 @@ function traceEmittedRay(
         continue;
       }
 
+      // ---- Optical Guard (CP2 §7) -------------------------------------------
+      // Guards are opaque housing walls: the non-reflected power is absorbed and
+      // the reflected power is split into a specular and a diffuse share. A ray
+      // that hits a Guard keeps being traced (it can re-enter the LGP), which is
+      // what makes Guard ON/OFF change the leakage KPI.
+      const guard = model.guards.get(surf.id);
+      if (guard) {
+        if (cosOut >= 0) {
+          // Back side of a housing wall: opaque, fully absorbing.
+          absorbedPower += incidentPower;
+          branchEnergy.guardIncident += incidentPower;
+          branchEnergy.guardAbsorbed += incidentPower;
+          builder.push(
+            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            rayIndex, surf.id, segStartPower, segPathStart,
+            emissionAngleDeg, ray.sourceId, 'absorption', 'absorbed', s.medium,
+          );
+          measure?.push(
+            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            segStartPower, s.medium, surf.id, 0, rayIndex,
+          );
+          segmentCount++;
+          branchOutcome = finish(s, 'absorbed', surf.id, 0);
+          break;
+        }
+        const absorbed = incidentPower * (1 - guard.reflectance);
+        const outPower = incidentPower * guard.reflectance;
+        absorbedPower += absorbed;
+        branchEnergy.guardIncident += incidentPower;
+        branchEnergy.guardAbsorbed += absorbed;
+        branchEnergy.guardReflected += outPower;
+        const specPower = outPower * (1 - guard.diffuseRatio);
+        const diffPower = outPower * guard.diffuseRatio;
+        const isDiffuseDominant = diffPower > specPower;
+        builder.push(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          rayIndex, surf.id, segStartPower, segPathStart,
+          emissionAngleDeg, ray.sourceId,
+          isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
+          'absorbed', s.medium,
+        );
+        pushDetail(
+          detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
+          segStartPower, incidentPower, outPower, 0, absorbed, incidentAngleDeg,
+          null, incidentAngleDeg, 1, 1, null,
+          isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
+          s.branch,
+        );
+        recorder?.segment(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          segStartPower, hit.t, s.medium === 'lgp',
+        );
+        measure?.push(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          segStartPower, s.medium, surf.id, 0, rayIndex,
+        );
+        segmentCount++;
+
+        const bounce = s.bounce + 1;
+        const seedNext = mixSeed(s.seed, bounce, 0x6a5d);
+        // Reflect the direction about the Guard plane.
+        const facing =
+          s.dx * surf.normal.x + s.dy * surf.normal.y + s.dz * surf.normal.z > 0
+            ? { x: -surf.normal.x, y: -surf.normal.y, z: -surf.normal.z }
+            : surf.normal;
+        const specDir = {
+          x: s.dx - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.x,
+          y: s.dy - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.y,
+          z: s.dz - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.z,
+        };
+        // One reflected direction per hit, sampled from the specular / diffuse
+        // mix (Monte Carlo). A diffuse housing would otherwise split into two
+        // branches on every hit and grow exponentially over a closed cavity;
+        // this keeps the power of the ray intact and the energy balance exact.
+        const diffusePick = rng() < guard.diffuseRatio;
+        const mainDir = diffusePick
+          ? orientToHemisphere(sampleLambertian(rng(), rng()), facing)
+          : specDir;
+
+        if (outPower <= minPower) {
+          if (outPower > 0) residualPower += outPower;
+          branchOutcome = finish(s, 'power-threshold', surf.id, 0);
+          break;
+        }
+        s.px = hit.point.x + mainDir.x * model.eps;
+        s.py = hit.point.y + mainDir.y * model.eps;
+        s.pz = hit.point.z + mainDir.z * model.eps;
+        s.dx = mainDir.x;
+        s.dy = mainDir.y;
+        s.dz = mainDir.z;
+        s.power = outPower;
+        s.bounce = bounce;
+        s.medium = 'air';
+        s.seed = mixSeed(seedNext, 1, 0x6a5d);
+        s.lastSurfaceId = surf.id;
+        rng = mulberry32(s.seed);
+        continue;
+      }
+
       // ---- Reflector --------------------------------------------------------
       if (surf.id === SURFACE_ID.REFLECTOR) {
         const refl = model.reflector;
@@ -535,7 +809,11 @@ function traceEmittedRay(
           builder.push(
             s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
             rayIndex, surf.id, segStartPower, segPathStart,
-            emissionAngleDeg, ray.sourceId, 'absorption', 'absorbed',
+            emissionAngleDeg, ray.sourceId, 'absorption', 'absorbed', s.medium,
+          );
+          measure?.push(
+            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            segStartPower, s.medium, surf.id, 0, rayIndex,
           );
           segmentCount++;
           branchOutcome = finish(s, 'absorbed', surf.id, 0);
@@ -553,7 +831,7 @@ function traceEmittedRay(
           rayIndex, surf.id, segStartPower, segPathStart,
           emissionAngleDeg, ray.sourceId,
           isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
-          'reflector-assisted-coupling',
+          'reflector-assisted-coupling', s.medium,
         );
         pushDetail(
           detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
@@ -566,6 +844,10 @@ function traceEmittedRay(
           s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
           segStartPower, hit.t, s.medium === 'lgp',
         );
+        measure?.push(
+          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          segStartPower, s.medium, surf.id, 0, rayIndex,
+        );
         segmentCount++;
         const lamber = sampleLambertian(rng(), rng());
         const bounce = s.bounce + 1;
@@ -577,7 +859,7 @@ function traceEmittedRay(
         const altDir = isDiffuseDominant ? specDir : lamber;
         const altPower = isDiffuseDominant ? specPower : diffPower;
 
-        if (altPower > minPower) {
+        if (altPower > branchFloor) {
           stack.push({
             px: hit.point.x + altDir.x * model.eps,
             py: hit.point.y + altDir.y * model.eps,
@@ -632,6 +914,17 @@ function traceEmittedRay(
       const enterLgp = !inside && inter.refracted !== null;
       const isEntranceCrossing = enterLgp && surf.id === SURFACE_ID.LGP_ENTRANCE;
       const isFirstEntry = isEntranceCrossing && !s.enteredLgp;
+      // CP3 §10 — Effective Serration is applied at the planar entrance face:
+      // the transmitted direction is expanded horizontally (θ ×2), the vertical
+      // angle is kept and the transmitted power is untouched, so the optical
+      // power is preserved exactly. A physical serrated CAD surface switches the
+      // equivalent model off (effectiveSerration.active === false).
+      const transmittedDir =
+        inter.refracted && model.serration.active && surf.id === SURFACE_ID.LGP_ENTRANCE
+          ? expandHorizontalDirection(inter.refracted, model.serration.expansion, {
+              preserveVertical: model.serration.preserveVertical,
+            })
+          : inter.refracted;
 
       let interaction: InteractionType;
       if (inter.tir) interaction = 'tir';
@@ -642,7 +935,7 @@ function traceEmittedRay(
         s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
         rayIndex, surf.id, segStartPower, segPathStart,
         emissionAngleDeg, ray.sourceId, interaction,
-        inside ? 'internal-reflection' : 'direct-coupling',
+        inside ? 'internal-reflection' : 'direct-coupling', s.medium,
       );
       pushDetail(
         detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
@@ -655,6 +948,10 @@ function traceEmittedRay(
         s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
         segStartPower, hit.t, s.medium === 'lgp',
         isEntranceCrossing ? { transmittedPower, isFirstEntry } : undefined,
+      );
+      measure?.push(
+        s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+        segStartPower, s.medium, surf.id, 0, rayIndex,
       );
       segmentCount++;
 
@@ -679,15 +976,15 @@ function traceEmittedRay(
         }
       }
 
-      const transmitDominant = transmittedPower > reflectedPower && inter.refracted !== null;
-      const mainDir = transmitDominant && inter.refracted ? inter.refracted : inter.reflected;
+      const transmitDominant = transmittedPower > reflectedPower && transmittedDir !== null;
+      const mainDir = transmitDominant && transmittedDir ? transmittedDir : inter.reflected;
       const mainPower = transmitDominant ? transmittedPower : reflectedPower;
       const mainMedium: Medium = transmitDominant ? (inside ? 'air' : 'lgp') : s.medium;
-      const altDir = transmitDominant ? inter.reflected : inter.refracted;
+      const altDir = transmitDominant ? inter.reflected : transmittedDir;
       const altPower = transmitDominant ? reflectedPower : transmittedPower;
       const altMedium: Medium = transmitDominant ? s.medium : inside ? 'air' : 'lgp';
 
-      if (altPower > minPower && altDir) {
+      if (altPower > branchFloor && altDir) {
         stack.push({
           px: hit.point.x + altDir.x * model.eps,
           py: hit.point.y + altDir.y * model.eps,
@@ -765,6 +1062,7 @@ export interface TraceRun {
 
 function buildOpticalModel(project: ProjectFile, options: TraceOptions): OpticalModel {
   const reflector = activeReflector(project);
+  const scene = buildScene(project);
   return {
     nLgp: project.materials.lgp.refractiveIndex,
     alphaBulk: project.materials.lgp.absorptionCoefficient,
@@ -781,6 +1079,18 @@ function buildOpticalModel(project: ProjectFile, options: TraceOptions): Optical
             absorptance: activeShading(project).absorptance,
             reflectance: activeShading(project).reflectance,
           },
+    guards: new Map(
+      scene.guards.map((g) => [g.surfaceId, { reflectance: g.reflectance, diffuseRatio: g.diffuseRatio }]),
+    ),
+    serration: (() => {
+      const state = effectiveSerration(project);
+      return {
+        active: state.active,
+        expansion: state.expansion,
+        preserveVertical: project.serration?.preserveVertical !== false,
+      };
+    })(),
+    escapeRender: options.escapeRenderMode ?? 'impact',
     eps: NUMERIC.SELF_INTERSECTION_EPS,
     minPowerAbs: options.minPowerAbs ?? project.simulation.minPowerAbs ?? NUMERIC.MIN_POWER_ABS,
     minPowerFraction:
@@ -827,12 +1137,20 @@ export function traceRays(
   let coupledDirectPower = 0;
   let coupledReflectorPower = 0;
   let reflectorPower = 0;
+  let guardIncident = 0;
+  let guardAbsorbed = 0;
+  let guardReflected = 0;
   let entranceIncident = 0;
   let entranceReflected = 0;
   let entranceTransmitted = 0;
   let entranceFirstEntry = 0;
   let entranceReEntry = 0;
   const recorder = new DetectorRecorder(project);
+  const measure = new MeasureCacheBuilder();
+  const measureStride = Math.max(
+    1,
+    Math.floor(options.measurementStride ?? Math.max(1, Math.ceil(rays.length / 4000))),
+  );
   let cancelled = false;
   let processed = 0;
 
@@ -847,7 +1165,13 @@ export function traceRays(
     const sink: SegmentDetailSink | null = options.collectPaths ? { segments: [] } : null;
     const stride = Math.max(1, Math.floor(options.bufferStride ?? 1));
     const bufferRay = globalIndex % stride === 0;
+    const measureRay = globalIndex % measureStride === 0;
     const rayStart = builder.count;
+    const measureStart = measure.count;
+    if (measureRay) {
+      measure.rays += 1;
+      measure.currentSource = ray.sourceId;
+    }
     const {
       outcome,
       segments,
@@ -863,11 +1187,13 @@ export function traceRays(
       bufferRay ? builder : NOOP_BUILDER,
       sink,
       recorder,
+      measureRay ? measure : null,
       options.shouldCancel,
     );
     const classification = classifyOutcome(outcome);
     recorder.endRay(classification);
     if (bufferRay) builder.backfillClassification(rayStart, CLASSIFICATION_CODE[classification] ?? 8);
+    if (measureRay) measure.backfillClassification(measureStart, CLASSIFICATION_CODE[classification] ?? 8);
     segmentsTotal += segments;
     processed++;
     initial += ray.power;
@@ -880,6 +1206,9 @@ export function traceRays(
     coupledDirectPower += branchEnergy.coupledDirectPower;
     coupledReflectorPower += branchEnergy.coupledReflectorPower;
     reflectorPower += branchEnergy.reflectorPower;
+    guardIncident += branchEnergy.guardIncident;
+    guardAbsorbed += branchEnergy.guardAbsorbed;
+    guardReflected += branchEnergy.guardReflected;
     entranceIncident += branchEnergy.entranceIncident;
     entranceReflected += branchEnergy.entranceReflected;
     entranceTransmitted += branchEnergy.entranceTransmitted;
@@ -940,6 +1269,7 @@ export function traceRays(
     coupledDirectPower,
     coupledReflectorPower,
     reflectorPower,
+    guard: { incident: guardIncident, absorbed: guardAbsorbed, reflected: guardReflected },
     topLeakage,
     bottomLeakage,
     sideLeakage,
@@ -976,6 +1306,7 @@ export function traceRays(
     stats,
     buffer: builder.finalize(),
     detection,
+    measurement: measure.finalize(processed),
   };
   if (cancelled) result.summary.rays = processed;
   return { result, detailRays };
@@ -993,6 +1324,7 @@ NOOP_BUILDER.emissionAngleDeg = EMPTY_F32;
 NOOP_BUILDER.sourceId = EMPTY_U16;
 NOOP_BUILDER.interaction = EMPTY_U8;
 NOOP_BUILDER.classification = EMPTY_U8;
+NOOP_BUILDER.medium = EMPTY_U8;
 NOOP_BUILDER.ensure = () => undefined;
 NOOP_BUILDER.push = () => undefined;
 NOOP_BUILDER.backfillClassification = () => undefined;

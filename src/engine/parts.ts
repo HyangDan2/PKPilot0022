@@ -1,0 +1,1034 @@
+/**
+ * GEISLI Engine v2.0 — CP1: Part-based CAD model and the single geometry source
+ * of truth (WO-R2-POC-CAD §2, §3, §4).
+ *
+ * Every optical body of the assembly is an independent CAD Part:
+ *
+ *   LGP · LED Array (+ one Part per LED instance) · Reflector
+ *   Upper / Lower / Rear / End / Left / Right Guard · Imported CAD Part
+ *
+ * A Part carries identity, geometry source, transform, Geometry Revision,
+ * material, Optical Role, Optical Properties, Enabled and Visibility.
+ *
+ * Geometry Revision rules
+ * -----------------------
+ *  - Only a *geometry* change (size, transform, imported shape) bumps the
+ *    revision. Editing a material or an optical property must never force a
+ *    re-tessellation (§13).
+ *  - The CAD B-Rep description, the Rendering Mesh and the Optical Intersection
+ *    geometry of one Part are produced from the same Part + revision, and every
+ *    one of the three records carries that revision. There is no second source.
+ *
+ * Compatibility
+ * -------------
+ * The R1 project sections (`geometry.lgp`, `lightSources[0]`, `reflectors[0]`)
+ * remain the schema contract used by the existing workbench and its saved
+ * projects. `parts` is the canonical Part model; the legacy sections are a
+ * mirror synchronised in both directions at the single mutation boundary
+ * (`reconcileParts`, called by the app's `update()` and on project load).
+ */
+import type { ProjectFile } from './project';
+import type { Vec3 } from './types';
+import { vec3 } from './vec3';
+
+export type PartKind =
+  | 'lgp'
+  | 'led-array'
+  | 'led'
+  | 'reflector'
+  | 'guard-upper'
+  | 'guard-lower'
+  | 'guard-rear'
+  | 'guard-end'
+  | 'guard-left'
+  | 'guard-right'
+  | 'imported';
+
+export type GeometrySource = 'native' | 'imported';
+
+/** Optical Role assigned to a CAD Body (WO §7). */
+export type OpticalRole =
+  | 'dielectric'
+  | 'reflector'
+  | 'absorber'
+  | 'guard'
+  | 'led-emitter'
+  | 'non-optical';
+
+/** Entrance / inner surface model of a native Part (CP3 §10 conflict rule). */
+export type PartSurfaceModel = 'planar' | 'serration' | 'lenticular';
+
+export interface PartTransform {
+  positionMm: Vec3;
+  rotationDeg: Vec3;
+}
+
+export interface NativePartGeometry {
+  /** Kernel primitive. A native Part is an axis-aligned box in its local frame. */
+  primitive: 'box';
+  /** Local-space X/Y/Z size (mm). */
+  sizeMm: Vec3;
+  /** Surface model of the inner / entrance face. */
+  surface: PartSurfaceModel;
+}
+
+/** Reference to the CAD body an imported Part was created from (CP4 exchange). */
+export interface CadShapeRef {
+  sourceFile: string;
+  bodyId: string;
+  units: 'mm';
+  /** Content hash of the imported STEP — the imported geometry identity. */
+  hash: string;
+}
+
+export interface PartOpticalProperties {
+  /** Dielectric Body: refractive index (dimensionless). */
+  refractiveIndex?: number;
+  /** Dielectric Body: linear absorption coefficient, 1/mm. */
+  absorptionCoefficient?: number;
+  /** Reflector / Guard: total reflectance 0..1. */
+  reflectance?: number;
+  /** Reflector / Guard: diffuse share of the reflected power 0..1. */
+  diffuseRatio?: number;
+  /** Absorber: absorptance 0..1 (the remainder is reflected when it matters). */
+  absorptance?: number;
+}
+
+export interface PartConfig {
+  /** Stable Part ID — the key stored in the project and the assembly mapping. */
+  id: string;
+  name: string;
+  kind: PartKind;
+  geometrySource: GeometrySource;
+  /** Native geometry description (present when geometrySource === 'native'). */
+  native?: NativePartGeometry;
+  /** Imported CAD reference (present when geometrySource === 'imported'). */
+  cad?: CadShapeRef;
+  transform: PartTransform;
+  /** Bumped only by a geometry change; read by B-Rep, mesh and intersection. */
+  geometryRevision: number;
+  /** Material preset id (LGP material presets, or a housing material name). */
+  material: string;
+  opticalRole: OpticalRole;
+  opticalProperties: PartOpticalProperties;
+  enabled: boolean;
+  visible: boolean;
+  /** LED instance: the Part whose geometry this instance shares. */
+  instanceOf?: string;
+  /** LED instance: stable light-source index used by filters and emission. */
+  lightSourceId?: number;
+}
+
+export const PART_LABEL: Record<PartKind, string> = {
+  lgp: 'LGP',
+  'led-array': 'LED Array',
+  led: 'LED',
+  reflector: 'Reflector',
+  'guard-upper': 'Upper Guard',
+  'guard-lower': 'Lower Guard',
+  'guard-rear': 'Rear Guard',
+  'guard-end': 'End Guard',
+  'guard-left': 'Left Guard',
+  'guard-right': 'Right Guard',
+  imported: 'Imported CAD Part',
+};
+
+export const OPTICAL_ROLE_LABEL: Record<OpticalRole, string> = {
+  dielectric: 'Dielectric',
+  reflector: 'Reflector',
+  absorber: 'Absorber',
+  guard: 'Guard',
+  'led-emitter': 'LED Emitter',
+  'non-optical': 'Non-optical Reference',
+};
+
+export const GUARD_KINDS: PartKind[] = [
+  'guard-upper',
+  'guard-lower',
+  'guard-rear',
+  'guard-end',
+  'guard-left',
+  'guard-right',
+];
+
+export const isGuardKind = (kind: PartKind): boolean => GUARD_KINDS.includes(kind);
+
+/** Default guard geometry / optics. Guards are created disabled so that the */
+/** R1 workbench baseline is unchanged until a guard is switched on. */
+export const GUARD_DEFAULTS = {
+  gapMm: 0.3,
+  thicknessMm: 0.5,
+  reflectance: 0.85,
+  diffuseRatio: 0.9,
+} as const;
+
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
+
+const round = (v: number): number => Math.round(v * 1e6) / 1e6;
+
+const ledPlaneX = (project: ProjectFile): number => {
+  const led = project.lightSources[0];
+  return -(led.gap + Math.max(0, led.offsetX));
+};
+
+const ledInstanceY = (project: ProjectFile, index: number): number => {
+  const led = project.lightSources[0];
+  return (index - (led.count - 1) / 2) * led.pitch + led.offsetY;
+};
+
+/** Default assembly. Native LGP / LED / Reflector + six Guards. */
+export function createDefaultParts(project: ProjectFile): PartConfig[] {
+  const { length: L, width: W, thickness: T } = project.geometry.lgp;
+  const led = project.lightSources[0];
+  const reflector = project.reflectors[0] ?? {
+    enabled: false,
+    length: L,
+    width: W,
+    airGap: 0.05,
+    extension: 0,
+    reflectance: 0.98,
+    specularRatio: 0.9,
+  };
+  const material = project.materials.lgp;
+  const parts: PartConfig[] = [];
+
+  parts.push({
+    id: 'part-lgp',
+    name: 'LGP',
+    kind: 'lgp',
+    geometrySource: 'native',
+    native: {
+      primitive: 'box',
+      sizeMm: vec3(L, W, T),
+      surface: 'planar',
+    },
+    transform: { positionMm: vec3(L / 2, 0, 0), rotationDeg: vec3(0, 0, 0) },
+    geometryRevision: 1,
+    material: material.id,
+    opticalRole: 'dielectric',
+    opticalProperties: {
+      refractiveIndex: material.refractiveIndex,
+      absorptionCoefficient: material.absorptionCoefficient,
+    },
+    enabled: true,
+    visible: true,
+  });
+
+  const ledPlane = ledPlaneX(project);
+  parts.push({
+    id: 'part-led-array',
+    name: 'LED Array',
+    kind: 'led-array',
+    geometrySource: 'native',
+    native: {
+      primitive: 'box',
+      // One instance geometry: a 0.7 mm deep emitter body.
+      sizeMm: vec3(0.7, led.emittingWidth, led.emittingHeight),
+      surface: 'planar',
+    },
+    transform: {
+      positionMm: vec3(ledPlane - 0.35, led.offsetY, led.offsetZ),
+      rotationDeg: vec3(0, 0, 0),
+    },
+    geometryRevision: 1,
+    material: 'led',
+    opticalRole: 'led-emitter',
+    opticalProperties: { reflectance: 0 },
+    enabled: true,
+    visible: true,
+  });
+
+  for (let i = 0; i < led.count; i++) {
+    parts.push({
+      id: `part-led-${i + 1}`,
+      name: `LED ${i + 1}`,
+      kind: 'led',
+      geometrySource: 'native',
+      native: {
+        primitive: 'box',
+        sizeMm: vec3(0.7, led.emittingWidth, led.emittingHeight),
+        surface: 'planar',
+      },
+      transform: {
+        positionMm: vec3(ledPlane - 0.35, ledInstanceY(project, i), led.offsetZ),
+        rotationDeg: vec3(led.horizontalTiltDeg, led.verticalTiltDeg, 0),
+      },
+      geometryRevision: 1,
+      material: 'led',
+      opticalRole: 'led-emitter',
+      opticalProperties: { reflectance: 0 },
+      enabled: true,
+      visible: true,
+      instanceOf: 'part-led-array',
+      lightSourceId: i,
+    });
+  }
+
+  parts.push({
+    id: 'part-reflector',
+    name: 'Reflector',
+    kind: 'reflector',
+    geometrySource: 'native',
+    native: {
+      primitive: 'box',
+      sizeMm: vec3(reflector.length, reflector.width, 0.05),
+      surface: 'planar',
+    },
+    transform: {
+      positionMm: vec3(
+        -reflector.extension + reflector.length / 2,
+        0,
+        -T / 2 - Math.max(reflector.airGap, 1e-5),
+      ),
+      rotationDeg: vec3(0, 0, 0),
+    },
+    geometryRevision: 1,
+    material: 'reflector-film',
+    opticalRole: 'reflector',
+    opticalProperties: {
+      reflectance: reflector.reflectance,
+      diffuseRatio: 1 - reflector.specularRatio,
+    },
+    enabled: reflector.enabled,
+    visible: true,
+  });
+
+  parts.push(...createGuardParts(project));
+  return parts;
+}
+
+/** The six Guard Parts in cavity-local placement, created disabled (§CP2). */
+export function createGuardParts(project: ProjectFile): PartConfig[] {
+  const { length: L, width: W, thickness: T } = project.geometry.lgp;
+  const { gapMm: gap, thicknessMm: wall, reflectance, diffuseRatio } = GUARD_DEFAULTS;
+  const base = (kind: PartKind, name: string, position: Vec3, size: Vec3): PartConfig => ({
+    id: `part-${kind}`,
+    name,
+    kind,
+    geometrySource: 'native',
+    native: { primitive: 'box', sizeMm: size, surface: 'planar' },
+    transform: { positionMm: position, rotationDeg: vec3(0, 0, 0) },
+    geometryRevision: 1,
+    material: 'housing-diffuse-white',
+    opticalRole: 'guard',
+    opticalProperties: { reflectance, diffuseRatio, absorptance: 1 - reflectance },
+    enabled: false,
+    visible: true,
+  });
+  return [
+    base('guard-upper', 'Upper Guard', vec3(L / 2, 0, T / 2 + gap), vec3(L, W, wall)),
+    base('guard-lower', 'Lower Guard', vec3(L / 2, 0, -T / 2 - Math.max(gap, 0.4)), vec3(L, W, wall)),
+    base(
+      'guard-rear',
+      'Rear Guard',
+      vec3(ledPlaneX(project) - gap, 0, 0),
+      vec3(wall, W, T),
+    ),
+    base('guard-end', 'End Guard', vec3(L + gap, 0, 0), vec3(wall, W, T)),
+    base('guard-left', 'Left Guard', vec3(L / 2, -(W / 2 + gap), 0), vec3(L, wall, T)),
+    base('guard-right', 'Right Guard', vec3(L / 2, W / 2 + gap, 0), vec3(L, wall, T)),
+  ];
+}
+
+export const partById = (project: ProjectFile, id: string): PartConfig | undefined =>
+  project.parts.find((p) => p.id === id);
+
+export const lgpPart = (project: ProjectFile): PartConfig | undefined =>
+  project.parts.find((p) => p.kind === 'lgp');
+
+export const guardParts = (project: ProjectFile): PartConfig[] =>
+  project.parts.filter((p) => isGuardKind(p.kind));
+
+export const enabledGuardParts = (project: ProjectFile): PartConfig[] =>
+  guardParts(project).filter((p) => p.enabled);
+
+/**
+ * Create every Part the model requires when it is missing (schema migration and
+ * the individual LED instances after a LED count change). Additive only: an
+ * existing Part is never replaced, so its Geometry Revision survives.
+ */
+export function ensureParts(
+  project: ProjectFile,
+  options: { restoreDefaults?: boolean } = {},
+): number {
+  if (!Array.isArray(project.parts)) project.parts = [];
+  const before = project.parts.length;
+  if (project.parts.length === 0) {
+    project.parts = createDefaultParts(project);
+    return project.parts.length;
+  }
+  const has = (id: string): boolean => project.parts.some((p) => p.id === id);
+  if (!has('part-lgp')) project.parts.unshift(createDefaultParts(project)[0]);
+  // Migration restores the whole default assembly; a live edit (where a Part may
+  // have been deleted on purpose) only fills the LED instances of the array.
+  if (options.restoreDefaults !== false) {
+    const defaults = createDefaultParts(project);
+    for (const part of defaults) {
+      if (!has(part.id)) project.parts.push(part);
+    }
+  }
+  // LED instances follow the LED count (add missing, never delete silently).
+  for (let i = 0; i < project.lightSources[0].count; i++) {
+    const id = `part-led-${i + 1}`;
+    if (!has(id)) {
+      const template = project.parts.find((p) => p.kind === 'led-array');
+      const ledPlane = ledPlaneX(project);
+      const led = project.lightSources[0];
+      project.parts.push({
+        id,
+        name: `LED ${i + 1}`,
+        kind: 'led',
+        geometrySource: 'native',
+        native: {
+          primitive: 'box',
+          sizeMm: template?.native?.sizeMm
+            ? { ...template.native.sizeMm }
+            : vec3(0.7, led.emittingWidth, led.emittingHeight),
+          surface: 'planar',
+        },
+        transform: {
+          positionMm: vec3(ledPlane - 0.35, ledInstanceY(project, i), led.offsetZ),
+          rotationDeg: vec3(0, 0, 0),
+        },
+        geometryRevision: 1,
+        material: 'led',
+        opticalRole: 'led-emitter',
+        opticalProperties: { reflectance: 0 },
+        enabled: true,
+        visible: true,
+        instanceOf: 'part-led-array',
+        lightSourceId: i,
+      });
+    }
+  }
+  return project.parts.length - before;
+}
+
+/** Bump a Part's Geometry Revision — the only way geometry identity changes. */
+export function bumpGeometry(part: PartConfig): void {
+  part.geometryRevision += 1;
+}
+
+export interface ReconcileReport {
+  legacyToParts: string[];
+  partsToLegacy: string[];
+  created: number;
+}
+
+/**
+ * Single mutation boundary between the Part model and the R1 legacy sections.
+ *
+ * `before` is the previous project (the app's `update()` has it). A legacy field
+ * that changed is pushed into its Part and bumps that Part's revision; the
+ * legacy sections are then written back from the Parts, so both views always
+ * agree and only one of them can be edited per change.
+ */
+export function reconcileParts(project: ProjectFile, before?: ProjectFile): ReconcileReport {
+  const created = ensureParts(project, { restoreDefaults: false });
+  const legacyToParts: string[] = [];
+  const partsToLegacy: string[] = [];
+  const lgp = lgpPart(project);
+  const ledArray = project.parts.find((p) => p.kind === 'led-array');
+  const reflectorPart = project.parts.find((p) => p.kind === 'reflector');
+  const g = project.geometry.lgp;
+
+  if (lgp?.native) {
+    const prev = before?.geometry.lgp;
+    const changed =
+      !prev || prev.length !== g.length || prev.width !== g.width || prev.thickness !== g.thickness;
+    if (changed) {
+      const size = lgp.native.sizeMm;
+      if (size.x !== g.length || size.y !== g.width || size.z !== g.thickness) {
+        lgp.native.sizeMm = vec3(g.length, g.width, g.thickness);
+        lgp.transform.positionMm = vec3(g.length / 2, lgp.transform.positionMm.y, 0);
+        bumpGeometry(lgp);
+        // Guards follow the new LGP extents (their own revision changes too).
+        for (const part of guardParts(project)) {
+          const next = createGuardParts(project).find((p) => p.id === part.id);
+          if (next && next.native && part.native) {
+            const same =
+              next.transform.positionMm.x === part.transform.positionMm.x &&
+              next.transform.positionMm.y === part.transform.positionMm.y &&
+              next.transform.positionMm.z === part.transform.positionMm.z &&
+              next.native.sizeMm.x === part.native.sizeMm.x &&
+              next.native.sizeMm.y === part.native.sizeMm.y;
+            if (!same) {
+              part.transform.positionMm = next.transform.positionMm;
+              part.native.sizeMm = next.native.sizeMm;
+              bumpGeometry(part);
+            }
+          }
+        }
+        legacyToParts.push('geometry.lgp → part-lgp');
+      }
+    }
+  }
+
+  if (ledArray?.native) {
+    const led = project.lightSources[0];
+    const prevLed = before?.lightSources[0];
+    const geometryChanged =
+      !before ||
+      !prevLed ||
+      prevLed.pitch !== led.pitch ||
+      prevLed.emittingWidth !== led.emittingWidth ||
+      prevLed.emittingHeight !== led.emittingHeight ||
+      prevLed.gap !== led.gap ||
+      prevLed.offsetX !== led.offsetX ||
+      prevLed.offsetY !== led.offsetY ||
+      prevLed.offsetZ !== led.offsetZ;
+    if (geometryChanged) {
+      ledArray.native.sizeMm = vec3(0.7, led.emittingWidth, led.emittingHeight);
+      ledArray.transform.positionMm = vec3(
+        ledPlaneX(project) - 0.35,
+        led.offsetY,
+        led.offsetZ,
+      );
+      bumpGeometry(ledArray);
+      for (const part of project.parts.filter((p) => p.kind === 'led')) {
+        if (part.native) part.native.sizeMm = vec3(0.7, led.emittingWidth, led.emittingHeight);
+        part.transform.positionMm = vec3(
+          ledPlaneX(project) - 0.35,
+          ledInstanceY(project, part.lightSourceId ?? 0),
+          led.offsetZ,
+        );
+        bumpGeometry(part);
+      }
+      legacyToParts.push('lightSources[0] → part-led-array');
+    }
+  }
+
+  if (reflectorPart) {
+    const reflector = project.reflectors[0];
+    const prev = before?.reflectors[0];
+    const changed =
+      !before ||
+      !prev ||
+      prev.length !== reflector.length ||
+      prev.width !== reflector.width ||
+      prev.airGap !== reflector.airGap ||
+      prev.extension !== reflector.extension;
+    if (changed && reflectorPart.native && reflectorPart.kind === 'reflector') {
+      reflectorPart.native.sizeMm = vec3(
+        reflector.length,
+        reflector.width,
+        reflectorPart.native.sizeMm.z,
+      );
+      reflectorPart.transform.positionMm = vec3(
+        -reflector.extension + reflector.length / 2,
+        reflectorPart.transform.positionMm.y,
+        -g.thickness / 2 - Math.max(reflector.airGap, 1e-5),
+      );
+      bumpGeometry(reflectorPart);
+      legacyToParts.push('reflectors[0] → part-reflector');
+    }
+    if (
+      reflectorPart.opticalProperties.reflectance !== reflector.reflectance ||
+      reflectorPart.opticalProperties.diffuseRatio !== 1 - reflector.specularRatio
+    ) {
+      reflectorPart.opticalProperties.reflectance = reflector.reflectance;
+      reflectorPart.opticalProperties.diffuseRatio = 1 - reflector.specularRatio;
+    }
+    if (reflectorPart.enabled !== reflector.enabled) reflectorPart.enabled = reflector.enabled;
+  }
+
+  // Parts → legacy mirror (the Part model is canonical).
+  if (lgp?.native) {
+    const size = lgp.native.sizeMm;
+    if (g.length !== size.x || g.width !== size.y || g.thickness !== size.z) {
+      g.length = round(size.x);
+      g.width = round(size.y);
+      g.thickness = round(size.z);
+      partsToLegacy.push('part-lgp → geometry.lgp');
+    }
+  }
+  if (ledArray?.native) {
+    const led = project.lightSources[0];
+    const expected = {
+      emittingWidth: round(ledArray.native.sizeMm.y),
+      emittingHeight: round(ledArray.native.sizeMm.z),
+      offsetY: round(ledArray.transform.positionMm.y),
+      offsetZ: round(ledArray.transform.positionMm.z),
+    };
+    if (
+      led.emittingWidth !== expected.emittingWidth ||
+      led.emittingHeight !== expected.emittingHeight ||
+      led.offsetY !== expected.offsetY ||
+      led.offsetZ !== expected.offsetZ
+    ) {
+      led.emittingWidth = expected.emittingWidth;
+      led.emittingHeight = expected.emittingHeight;
+      led.offsetY = expected.offsetY;
+      led.offsetZ = expected.offsetZ;
+      partsToLegacy.push('part-led-array → lightSources[0]');
+    }
+  }
+  if (reflectorPart?.native && reflectorPart.kind === 'reflector') {
+    const reflector = project.reflectors[0];
+    const size = reflectorPart.native.sizeMm;
+    const expectedLength = round(size.x);
+    const expectedWidth = round(size.y);
+    if (reflector.length !== expectedLength || reflector.width !== expectedWidth) {
+      reflector.length = expectedLength;
+      reflector.width = expectedWidth;
+      partsToLegacy.push('part-reflector → reflectors[0]');
+    }
+    const props = reflectorPart.opticalProperties;
+    if (props.reflectance != null) reflector.reflectance = props.reflectance;
+    if (props.diffuseRatio != null) reflector.specularRatio = 1 - props.diffuseRatio;
+    reflector.enabled = reflectorPart.enabled;
+  }
+
+  return { legacyToParts, partsToLegacy, created };
+}
+
+// ---------------------------------------------------------------------------
+// Part CRUD (§4)
+// ---------------------------------------------------------------------------
+
+export function createPart(project: ProjectFile, kind: PartKind = 'imported'): PartConfig {
+  const seq = project.parts.length + 1;
+  const id = `part-${kind}-${seq}`;
+  const lgp = project.geometry.lgp;
+  const part: PartConfig = {
+    id,
+    name: `${PART_LABEL[kind]} ${seq}`,
+    kind,
+    // A new Part starts with a native placeholder box so it is a real, visible,
+    // editable CAD body. Replacing it with a STEP body (CP4) flips the source to
+    // 'imported' and keeps this Part ID.
+    geometrySource: 'native',
+    native: {
+      primitive: 'box',
+      sizeMm: vec3(lgp.length / 4, lgp.width / 4, lgp.thickness),
+      surface: 'planar',
+    },
+    transform: {
+      positionMm: vec3(lgp.length / 2, 0, lgp.thickness / 2 + GUARD_DEFAULTS.gapMm),
+      rotationDeg: vec3(0, 0, 0),
+    },
+    geometryRevision: 1,
+    material: 'custom',
+    opticalRole: 'non-optical',
+    opticalProperties: { reflectance: 0.5, diffuseRatio: 0.5 },
+    enabled: true,
+    visible: true,
+  };
+  project.parts.push(part);
+  return part;
+}
+
+export function duplicatePart(project: ProjectFile, id: string): PartConfig | null {
+  const source = partById(project, id);
+  if (!source) return null;
+  const copy = clone(source);
+  copy.id = `${source.id}-copy-${project.parts.length + 1}`;
+  copy.name = `${source.name} copy`;
+  copy.transform.positionMm = vec3(
+    source.transform.positionMm.x + 2,
+    source.transform.positionMm.y,
+    source.transform.positionMm.z,
+  );
+  copy.geometryRevision = source.geometryRevision;
+  project.parts.push(copy);
+  return copy;
+}
+
+export function deletePart(project: ProjectFile, id: string): boolean {
+  const part = partById(project, id);
+  if (!part || part.kind === 'lgp') return false;
+  project.parts = project.parts.filter((p) => p.id !== id);
+  return true;
+}
+
+export function renamePart(project: ProjectFile, id: string, name: string): void {
+  const part = partById(project, id);
+  if (part) part.name = name.trim() || part.name;
+}
+
+export function translatePart(project: ProjectFile, id: string, delta: Vec3): void {
+  const part = partById(project, id);
+  if (!part) return;
+  part.transform.positionMm = vec3(
+    part.transform.positionMm.x + delta.x,
+    part.transform.positionMm.y + delta.y,
+    part.transform.positionMm.z + delta.z,
+  );
+  bumpGeometry(part);
+}
+
+export function rotatePart(project: ProjectFile, id: string, deltaDeg: Vec3): void {
+  const part = partById(project, id);
+  if (!part) return;
+  part.transform.rotationDeg = vec3(
+    part.transform.rotationDeg.x + deltaDeg.x,
+    part.transform.rotationDeg.y + deltaDeg.y,
+    part.transform.rotationDeg.z + deltaDeg.z,
+  );
+  bumpGeometry(part);
+}
+
+export function setPartDimensions(project: ProjectFile, id: string, size: Vec3): void {
+  const part = partById(project, id);
+  if (!part?.native) return;
+  const next = vec3(
+    Math.max(1e-3, size.x),
+    Math.max(1e-3, size.y),
+    Math.max(1e-3, size.z),
+  );
+  const prev = part.native.sizeMm;
+  if (prev.x === next.x && prev.y === next.y && prev.z === next.z) return;
+  part.native.sizeMm = next;
+  bumpGeometry(part);
+}
+
+export function setPartOptical(
+  project: ProjectFile,
+  id: string,
+  patch: Partial<PartOpticalProperties>,
+): void {
+  const part = partById(project, id);
+  if (!part) return;
+  part.opticalProperties = { ...part.opticalProperties, ...patch };
+  // Optical properties never touch the Geometry Revision (§13).
+}
+
+export function setPartFlags(
+  project: ProjectFile,
+  id: string,
+  patch: { enabled?: boolean; visible?: boolean },
+): void {
+  const part = partById(project, id);
+  if (!part) return;
+  if (patch.enabled != null) part.enabled = patch.enabled;
+  if (patch.visible != null) part.visible = patch.visible;
+  if (part.kind === 'reflector' && patch.enabled != null && project.reflectors[0]) {
+    project.reflectors[0].enabled = patch.enabled;
+  }
+  if (part.kind === 'lgp' && patch.visible != null) void patch.visible;
+}
+
+/** Replace a Part's geometry with an imported CAD body (CP4 seam). */
+export function replacePartGeometryWithCad(
+  project: ProjectFile,
+  id: string,
+  cad: CadShapeRef,
+): void {
+  const part = partById(project, id);
+  if (!part) return;
+  part.geometrySource = 'imported';
+  part.cad = cad;
+  part.native = undefined;
+  bumpGeometry(part);
+}
+
+// ---------------------------------------------------------------------------
+// Geometry descriptors — B-Rep / mesh / intersection all read the same revision
+// ---------------------------------------------------------------------------
+
+export interface BrepSpec {
+  partId: string;
+  revision: number;
+  primitive: 'box';
+  sizeMm: Vec3;
+  positionMm: Vec3;
+  rotationDeg: Vec3;
+}
+
+export interface PartMesh {
+  revision: number;
+  /** World-space triangle vertices, 9 floats per triangle. */
+  positions: Float32Array;
+}
+
+export interface IntersectionSurface {
+  partId: string;
+  /** Stable analytic surface key, e.g. `part-guard-upper:plane`. */
+  id: string;
+  kind: 'plane';
+  origin: Vec3;
+  normal: Vec3;
+  uAxis: Vec3;
+  vAxis: Vec3;
+  uMin: number;
+  uMax: number;
+  vMin: number;
+  vMax: number;
+}
+
+export interface PartIntersection {
+  revision: number;
+  surfaces: IntersectionSurface[];
+}
+
+export interface PartGeometryRecord {
+  partId: string;
+  revision: number;
+  brep: BrepSpec;
+  mesh: PartMesh;
+  intersection: PartIntersection;
+}
+
+const rotPoint = (p: Vec3, rotationDeg: Vec3): Vec3 => {
+  const rx = (rotationDeg.x * Math.PI) / 180;
+  const ry = (rotationDeg.y * Math.PI) / 180;
+  const rz = (rotationDeg.z * Math.PI) / 180;
+  let { x, y, z } = p;
+  // X
+  let c = Math.cos(rx);
+  let s = Math.sin(rx);
+  [y, z] = [c * y - s * z, s * y + c * z];
+  // Y
+  c = Math.cos(ry);
+  s = Math.sin(ry);
+  [x, z] = [c * x + s * z, -s * x + c * z];
+  // Z
+  c = Math.cos(rz);
+  s = Math.sin(rz);
+  [x, y] = [c * x - s * y, s * x + c * y];
+  return vec3(x, y, z);
+};
+
+/** Local box corners (centre at origin). */
+function boxCorners(size: Vec3): Vec3[] {
+  const hx = size.x / 2;
+  const hy = size.y / 2;
+  const hz = size.z / 2;
+  return [
+    vec3(-hx, -hy, -hz),
+    vec3(hx, -hy, -hz),
+    vec3(hx, hy, -hz),
+    vec3(-hx, hy, -hz),
+    vec3(-hx, -hy, hz),
+    vec3(hx, -hy, hz),
+    vec3(hx, hy, hz),
+    vec3(-hx, hy, hz),
+  ];
+}
+
+/** 12-triangle rendering mesh of a native Part, in world space. */
+export function partMesh(part: PartConfig): PartMesh {
+  const size = part.native?.sizeMm ?? vec3(1, 1, 1);
+  const corners = boxCorners(size).map((p) => {
+    const r = rotPoint(p, part.transform.rotationDeg);
+    return vec3(
+      r.x + part.transform.positionMm.x,
+      r.y + part.transform.positionMm.y,
+      r.z + part.transform.positionMm.z,
+    );
+  });
+  const faces = [
+    [0, 1, 2, 3],
+    [4, 5, 6, 7],
+    [0, 1, 5, 4],
+    [1, 2, 6, 5],
+    [2, 3, 7, 6],
+    [3, 0, 4, 7],
+  ];
+  const out: number[] = [];
+  for (const [a, b, c, d] of faces) {
+    out.push(
+      corners[a].x, corners[a].y, corners[a].z,
+      corners[b].x, corners[b].y, corners[b].z,
+      corners[c].x, corners[c].y, corners[c].z,
+      corners[a].x, corners[a].y, corners[a].z,
+      corners[c].x, corners[c].y, corners[c].z,
+      corners[d].x, corners[d].y, corners[d].z,
+    );
+  }
+  return { revision: part.geometryRevision, positions: new Float32Array(out) };
+}
+
+/**
+ * Optical Intersection geometry of a Part. For the native assembly the shapes
+ * are analytic planes (the same rectangles `buildScene` traces); an imported
+ * Part would use a mesh/BVH solver in CP5. Either way the record carries the
+ * Part's Geometry Revision.
+ */
+export function partIntersection(part: PartConfig): PartIntersection {
+  const size = part.native?.sizeMm ?? vec3(1, 1, 1);
+  const hx = size.x / 2;
+  const hy = size.y / 2;
+  const hz = size.z / 2;
+  const c = part.transform.positionMm;
+  const faces: Array<{ id: string; normal: Vec3; origin: Vec3; uAxis: Vec3; vAxis: Vec3; uMax: number; vMax: number }> = [
+    { id: 'x-', normal: vec3(-1, 0, 0), origin: vec3(c.x - hx, c.y, c.z), uAxis: vec3(0, 1, 0), vAxis: vec3(0, 0, 1), uMax: hy, vMax: hz },
+    { id: 'x+', normal: vec3(1, 0, 0), origin: vec3(c.x + hx, c.y, c.z), uAxis: vec3(0, 1, 0), vAxis: vec3(0, 0, 1), uMax: hy, vMax: hz },
+    { id: 'y-', normal: vec3(0, -1, 0), origin: vec3(c.x, c.y - hy, c.z), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 0, 1), uMax: hx, vMax: hz },
+    { id: 'y+', normal: vec3(0, 1, 0), origin: vec3(c.x, c.y + hy, c.z), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 0, 1), uMax: hx, vMax: hz },
+    { id: 'z-', normal: vec3(0, 0, -1), origin: vec3(c.x, c.y, c.z - hz), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 1, 0), uMax: hx, vMax: hy },
+    { id: 'z+', normal: vec3(0, 0, 1), origin: vec3(c.x, c.y, c.z + hz), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 1, 0), uMax: hx, vMax: hy },
+  ];
+  return {
+    revision: part.geometryRevision,
+    surfaces: faces.map((f) => ({
+      partId: part.id,
+      id: `${part.id}:${f.id}`,
+      kind: 'plane',
+      origin: f.origin,
+      normal: f.normal,
+      uAxis: f.uAxis,
+      vAxis: f.vAxis,
+      uMin: -f.uMax,
+      uMax: f.uMax,
+      vMin: -f.vMax,
+      vMax: f.vMax,
+    })),
+  };
+}
+
+/** The complete geometry record of one Part — one revision, three views. */
+export function partGeometryRecord(project: ProjectFile, partId: string): PartGeometryRecord | null {
+  const part = partById(project, partId);
+  if (!part) return null;
+  const size = part.native?.sizeMm ?? vec3(1, 1, 1);
+  return {
+    partId: part.id,
+    revision: part.geometryRevision,
+    brep: {
+      partId: part.id,
+      revision: part.geometryRevision,
+      primitive: 'box',
+      sizeMm: { ...size },
+      positionMm: { ...part.transform.positionMm },
+      rotationDeg: { ...part.transform.rotationDeg },
+    },
+    mesh: partMesh(part),
+    intersection: partIntersection(part),
+  };
+}
+
+/**
+ * Per-Part geometry store: rebuilds only the Parts whose revision changed and
+ * reuses everything else (a native edit never regenerates the whole assembly).
+ */
+export class PartGeometryStore {
+  private records = new Map<string, PartGeometryRecord>();
+  rebuilt: string[] = [];
+  reused: string[] = [];
+  removed: string[] = [];
+
+  sync(project: ProjectFile): { rebuilt: string[]; reused: string[]; removed: string[] } {
+    this.rebuilt = [];
+    this.reused = [];
+    this.removed = [];
+    const alive = new Set<string>();
+    for (const part of project.parts) {
+      alive.add(part.id);
+      const existing = this.records.get(part.id);
+      if (existing && existing.revision === part.geometryRevision) {
+        this.reused.push(part.id);
+        continue;
+      }
+      const record = partGeometryRecord(project, part.id);
+      if (!record) continue;
+      this.records.set(part.id, record);
+      this.rebuilt.push(part.id);
+    }
+    for (const id of [...this.records.keys()]) {
+      if (!alive.has(id)) {
+        this.records.delete(id);
+        this.removed.push(id);
+      }
+    }
+    return { rebuilt: this.rebuilt, reused: this.reused, removed: this.removed };
+  }
+
+  get(partId: string): PartGeometryRecord | undefined {
+    return this.records.get(partId);
+  }
+
+  all(): PartGeometryRecord[] {
+    return [...this.records.values()];
+  }
+}
+
+/**
+ * Guard optical surface of a Guard Part, expressed in the LGP cavity frame.
+ * `transform.positionMm` is the inner-face centre; the outward normal points
+ * into the cavity.
+ */
+export function guardSurface(part: PartConfig): {
+  normal: Vec3;
+  origin: Vec3;
+  uAxis: Vec3;
+  vAxis: Vec3;
+  uMin: number;
+  uMax: number;
+  vMin: number;
+  vMax: number;
+} | null {
+  const size = part.native?.sizeMm;
+  if (!size) return null;
+  const c = part.transform.positionMm;
+  switch (part.kind) {
+    case 'guard-upper':
+      return {
+        normal: vec3(0, 0, -1),
+        origin: vec3(c.x, c.y, c.z),
+        uAxis: vec3(1, 0, 0),
+        vAxis: vec3(0, 1, 0),
+        uMin: -size.x / 2,
+        uMax: size.x / 2,
+        vMin: -size.y / 2,
+        vMax: size.y / 2,
+      };
+    case 'guard-lower':
+      return {
+        normal: vec3(0, 0, 1),
+        origin: vec3(c.x, c.y, c.z),
+        uAxis: vec3(1, 0, 0),
+        vAxis: vec3(0, 1, 0),
+        uMin: -size.x / 2,
+        uMax: size.x / 2,
+        vMin: -size.y / 2,
+        vMax: size.y / 2,
+      };
+    case 'guard-rear':
+      return {
+        normal: vec3(1, 0, 0),
+        origin: vec3(c.x, c.y, c.z),
+        uAxis: vec3(0, 1, 0),
+        vAxis: vec3(0, 0, 1),
+        uMin: -size.y / 2,
+        uMax: size.y / 2,
+        vMin: -size.z / 2,
+        vMax: size.z / 2,
+      };
+    case 'guard-end':
+      return {
+        normal: vec3(-1, 0, 0),
+        origin: vec3(c.x, c.y, c.z),
+        uAxis: vec3(0, 1, 0),
+        vAxis: vec3(0, 0, 1),
+        uMin: -size.y / 2,
+        uMax: size.y / 2,
+        vMin: -size.z / 2,
+        vMax: size.z / 2,
+      };
+    case 'guard-left':
+      return {
+        normal: vec3(0, 1, 0),
+        origin: vec3(c.x, c.y, c.z),
+        uAxis: vec3(1, 0, 0),
+        vAxis: vec3(0, 0, 1),
+        uMin: -size.x / 2,
+        uMax: size.x / 2,
+        vMin: -size.z / 2,
+        vMax: size.z / 2,
+      };
+    case 'guard-right':
+      return {
+        normal: vec3(0, -1, 0),
+        origin: vec3(c.x, c.y, c.z),
+        uAxis: vec3(1, 0, 0),
+        vAxis: vec3(0, 0, 1),
+        uMin: -size.x / 2,
+        uMax: size.x / 2,
+        vMin: -size.z / 2,
+        vMax: size.z / 2,
+      };
+    default:
+      return null;
+  }
+}

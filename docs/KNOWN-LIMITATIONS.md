@@ -80,3 +80,17 @@
 21. **About/Engine Version**은 Product 메뉴 안과 Status Bar에 표시됩니다.
 22. **물리 결과는 Run 시점의 Project Configuration에 귀속**됩니다. Geometry/Property/Detector 필터를
     바꾸면 결과가 `STALE`로 표시되며, Stale 값을 유효한 해석으로 표시하지 않습니다.
+
+
+## R2 CAD (CP1~CP3)
+
+- **Optical Guard 연산 비용**: Guard ON이면 닫힌 캐비티에서 광선이 수백 Segment까지 왕복한다. 2,000 rays ≈ 4–5 s,
+  10,000 rays는 수십 초. Guard는 기본 OFF이며, 다중반사 전용 종료 조건/Importance Sampling은 PoC 이후 과제다.
+- **Entrance Detector Cache Preview**: Fresnel 투과 파워가 Cache에 없어 Preview에서는 입사 파워로 근사한다.
+  전체 Run 결과가 정본이다.
+- **Detector Drag 포인터 자동화**: Cache 재계측·Snap·성능은 단위 테스트로 검증했으나 실제 마우스 Drag는
+  브라우저 자동화에 포함되지 않았다.
+- **STEP Import/Export/Replace · Assembly 분해 · Optical Role 매핑 · Hybrid Mesh/BVH**는 CP4/CP5 범위다.
+  `STEPCAFControl_Reader`가 없는 빌드라 명명 어셈블리를 다시 읽는 경로는 아직 없다(CP0 §4).
+- **Physical Serration CAD Surface**는 차단 규칙(`native.surface`)만 구현했다. 실제 미세구조 Normal 기반
+  굴절/반사 해석은 Tessellation·Ray Sampling 해상도에 의존하며 CP4 이후다.

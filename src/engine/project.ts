@@ -7,8 +7,11 @@
  * surface IDs must not change.
  */
 
-export const SCHEMA_VERSION = '1.1.0';
-export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0'];
+export const SCHEMA_VERSION = '1.2.0';
+export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0'];
+
+import { createDefaultParts, ensureParts } from './parts';
+import type { PartConfig } from './parts';
 
 export type SourceType = 'point' | 'rectangular';
 export type DistributionKind = 'lambertian' | 'generalized-lambertian' | 'uniform' | 'custom';
@@ -215,6 +218,27 @@ export interface ProjectMetadata {
   engine: string;
 }
 
+/**
+ * R2 CP3 (§10) — Effective Serration of a planar entrance face.
+ *
+ * The equivalent model doubles the horizontal (LED pitch axis, θ) angular
+ * spread, keeps the vertical (φ) angle and carries the same optical power. It is
+ * mutually exclusive with a physical serration / lenticular CAD surface.
+ */
+export interface SerrationConfig {
+  enabled: boolean;
+  /** Reference full angle at half intensity of the planar entrance (deg). */
+  referenceFullAngleDeg: number;
+  /** Target full angle after the equivalent expansion (deg). */
+  targetFullAngleDeg: number;
+  /** Horizontal angular expansion factor (2 = ×2). */
+  horizontalExpansion: number;
+  /** Keep the vertical angle unchanged. */
+  preserveVertical: boolean;
+  /** Per-ray power is unchanged, so the total optical power is preserved. */
+  preservePower: boolean;
+}
+
 export interface ProjectFile {
   /** Schema 1.0.0 (RC1) or 1.1.0 (RC2). Imported 1.0.0 files are migrated. */
   schemaVersion: string;
@@ -228,6 +252,10 @@ export interface ProjectFile {
   simulation: SimulationConfig;
   analysis: AnalysisConfig;
   savedCases: SavedCase[];
+  /** R2 CP1 — canonical CAD Part model (schema 1.2.0). */
+  parts: PartConfig[];
+  /** R2 CP3 — equivalent serration model of the planar entrance face. */
+  serration: SerrationConfig;
 }
 
 export interface ValidationResult {
@@ -240,7 +268,7 @@ const DEMO_TIMESTAMP = '2026-12-02T00:00:00.000Z';
 
 /** Section 16 — Default Demo Project (synthetic, not a product specification). */
 export function createDefaultProject(): ProjectFile {
-  return {
+  const project: ProjectFile = {
     schemaVersion: SCHEMA_VERSION,
     metadata: {
       id: 'demo-bluelightguide',
@@ -334,7 +362,18 @@ export function createDefaultProject(): ProjectFile {
       xScanBins: 40,
     },
     savedCases: [],
+    parts: [],
+    serration: {
+      enabled: false,
+      referenceFullAngleDeg: 60,
+      targetFullAngleDeg: 120,
+      horizontalExpansion: 2,
+      preserveVertical: true,
+      preservePower: true,
+    },
   };
+  project.parts = createDefaultParts(project);
+  return project;
 }
 
 /** WO-04 §8.1–8.3 — the four non-invasive detectors of the default project. */
@@ -534,7 +573,17 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
     analysis: { ...base.analysis, ...(raw.analysis ?? {}) },
     simulation: { ...base.simulation, ...(raw.simulation ?? {}) },
     savedCases: Array.isArray(raw.savedCases) ? raw.savedCases : [],
+    parts:
+      Array.isArray(raw.parts) && raw.parts.length ? (raw.parts as PartConfig[]) : [],
+    serration: { ...base.serration, ...(raw.serration ?? {}) },
   }) as ProjectFile;
+
+  // R2 CP1 — a 1.0.0 / 1.1.0 project has no Part model yet: derive it from the
+  // legacy sections once, then keep the two views in sync.
+  const createdParts = ensureParts(project);
+  if (createdParts > 0) {
+    applied.push(`parts: ${createdParts} CAD Parts derived from the legacy geometry`);
+  }
 
   // RC1 → RC2 distribution: derive independent H/V angles.
   const legacySources = project.lightSources.filter((led) => {
@@ -783,6 +832,48 @@ export function validateProject(input: unknown): ValidationResult {
     }
     if (!isNum(p.simulation.minPowerFraction) || p.simulation.minPowerFraction <= 0) {
       errors.push('simulation.minPowerFraction must be > 0.');
+    }
+  }
+
+  // R2 CP1 — Part model (optional in an imported 1.1.0 file, filled on migrate).
+  if (p.parts !== undefined && !Array.isArray(p.parts)) {
+    errors.push('parts must be an array of CAD Parts.');
+  }
+  const parts = Array.isArray(p.parts) ? p.parts : [];
+  const partIds = new Set<string>();
+  for (const [i, part] of parts.entries()) {
+    const tag = `parts[${i}]`;
+    if (typeof part?.id !== 'string' || part.id.length === 0) errors.push(`${tag}.id is required.`);
+    else if (partIds.has(part.id)) errors.push(`${tag}.id "${part.id}" is duplicated.`);
+    else partIds.add(part.id);
+    if (!isNum(part?.geometryRevision) || part.geometryRevision < 1) {
+      errors.push(`${tag}.geometryRevision must be ≥ 1.`);
+    }
+    if (part?.geometrySource === 'native' && !part.native) {
+      errors.push(`${tag}.native is required for a native Part.`);
+    }
+    if (part?.native) {
+      const s = part.native.sizeMm;
+      if (!s || !isNum(s.x) || !isNum(s.y) || !isNum(s.z) || s.x <= 0 || s.y <= 0 || s.z <= 0) {
+        errors.push(`${tag}.native.sizeMm must be positive X/Y/Z.`);
+      }
+    }
+    if (!part?.transform || !part.transform.positionMm || !part.transform.rotationDeg) {
+      errors.push(`${tag}.transform (position/rotation) is required.`);
+    }
+  }
+
+  // R2 CP3 — serration block.
+  if (p.serration) {
+    const s = p.serration;
+    if (!isNum(s.referenceFullAngleDeg) || s.referenceFullAngleDeg <= 0 || s.referenceFullAngleDeg >= 180) {
+      errors.push('serration.referenceFullAngleDeg must be within (0, 180).');
+    }
+    if (!isNum(s.horizontalExpansion) || s.horizontalExpansion < 1 || s.horizontalExpansion > 4) {
+      errors.push('serration.horizontalExpansion must be within 1…4.');
+    }
+    if (!isNum(s.targetFullAngleDeg) || s.targetFullAngleDeg <= 0 || s.targetFullAngleDeg > 180) {
+      errors.push('serration.targetFullAngleDeg must be within (0, 180].');
     }
   }
 

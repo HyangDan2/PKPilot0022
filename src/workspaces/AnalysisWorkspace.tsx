@@ -28,6 +28,10 @@ interface AnalysisWorkspaceProps {
   onMessage: (text: string) => void;
   onExportDetector: () => void;
   onExportKpi: () => void;
+  /** CP3 — cache re-measurement of a dragged detector (no re-trace). */
+  previewGrid?: DetectorGrid | null;
+  previewPosition?: number | null;
+  onClearPreview?: () => void;
 }
 
 const pct = (v: number | null | undefined, digits = 2): string =>
@@ -95,17 +99,22 @@ export function AnalysisWorkspace({
   update,
   onExportDetector,
   onExportKpi,
+  previewGrid = null,
+  previewPosition = null,
+  onClearPreview,
 }: AnalysisWorkspaceProps) {
   const [contextOpen, setContextOpen] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const detection = result?.detection ?? null;
   const grids = detection?.detectors ?? [];
-  const grid: DetectorGrid | null =
+  const liveGrid: DetectorGrid | null =
     grids.find((g) => g.id === selectedDetectorId) ??
     grids.find((g) => g.id === 'det-primary') ??
     grids[0] ??
     null;
+  const grid: DetectorGrid | null = previewGrid ?? liveGrid;
+  const previewing = previewGrid != null;
 
   const series = useMemo(() => (detection ? xScanSeries(detection, project) : []), [detection, project]);
   const pitch = useMemo(() => (grid ? profileAlongU(grid) : null), [grid]);
@@ -323,9 +332,20 @@ export function AnalysisWorkspace({
                 </div>
               </div>
             </div>
+            {previewing && (
+              <div className="preview-banner" role="status" data-testid="detector-preview-banner">
+                <strong>Cache preview</strong> · Detector X {previewPosition?.toFixed(2) ?? grid?.position.toFixed(2)} mm —
+                광선 추적은 다시 실행하지 않고 저장된 경로로 재계측했습니다. 전체 해석은 Run.
+                {onClearPreview && (
+                  <button type="button" className="ghost-btn tiny" onClick={onClearPreview}>
+                    Live 결과로 복귀
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mini-note">
-              Detector 위치를 옮기면 기존 결과는 Stale이 되며 재해석이 필요합니다. Source / Classification
-              필터 변경도 같은 이유로 재해석이 필요합니다.
+              Detector 위치를 옮기면 기존 결과는 Stale이 되며 재해석이 필요합니다. Detector 면을 Viewport에서
+              Drag하면 Cache 기반 Preview가 즉시 갱신되고, Run으로 전체 해석을 수행합니다.
             </div>
           </div>
         )}

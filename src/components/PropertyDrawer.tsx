@@ -3,10 +3,22 @@ import { MATERIAL_PRESETS } from '../engine/constants';
 import { parseDistributionCsv, summarizeDistribution } from '../engine/distribution';
 import { activeLed, activeReflector, confidenceThresholds } from '../engine/project';
 import type { DetectorConfig, ProjectFile } from '../engine/project';
+import {
+  OPTICAL_ROLE_LABEL,
+  PART_LABEL,
+  bumpGeometry,
+  deletePart,
+  duplicatePart,
+  partById,
+  renamePart,
+} from '../engine/parts';
+import type { OpticalRole, PartConfig } from '../engine/parts';
+import { effectiveSerration } from '../engine/serration';
 import { RAY_CLASSIFICATION_LABEL, RAY_CLASSIFICATIONS } from '../engine/types';
 import type { RayClassification } from '../engine/types';
 import type { ObjectSelection } from '../state/types';
 import { Field, NumberInput, RangeField, Section, Segmented, SelectField, Toggle } from './controls';
+import { CadBrepPanel } from './CadBrepPanel';
 
 interface PropertyDrawerProps {
   project: ProjectFile;
@@ -40,6 +52,8 @@ const TITLES: Record<string, string> = {
   shading: 'Shading Area',
   detectors: 'Detectors',
   detector: 'Detector',
+  part: 'CAD Part',
+  serration: 'Effective Serration',
   solver: 'Solver',
   analysis: 'Analysis · ROI & Sampling',
 };
@@ -60,6 +74,18 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
   const csvRef = useRef<HTMLInputElement>(null);
   const dist = led.distribution;
   const summary = summarizeDistribution(dist);
+
+  const part: PartConfig | null =
+    selection.kind === 'part' ? partById(project, selection.partId ?? '') ?? null : null;
+  const serration = effectiveSerration(project);
+
+  const editPart = (fn: (target: PartConfig) => void) => {
+    if (!part) return;
+    update((p) => {
+      const target = p.parts.find((x) => x.id === part.id);
+      if (target) fn(target);
+    });
+  };
 
   const editDetector = (fn: (d: DetectorConfig) => void) => {
     if (!detector) return;
@@ -152,6 +178,9 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
               <Field label="Tip angle" unit="deg" hint="측면 Tip 각도입니다 (R2 예정).">
                 <NumberInput value={0} min={0} max={10} digits={1} onChange={() => undefined} disabled />
               </Field>
+            </Section>
+            <Section title="CAD B-Rep (Worker)" defaultOpen={false}>
+              <CadBrepPanel project={project} />
             </Section>
           </>
         );
@@ -886,6 +915,319 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
               </div>
             </Section>
           </>
+        );
+      case 'part': {
+        if (!part) return <div className="empty-note">Part를 선택하세요.</div>;
+        const size = part.native?.sizeMm ?? null;
+        const props = part.opticalProperties;
+        return (
+          <>
+            <Section title="Identity">
+              <Field label="Part ID" hint="프로젝트와 STEP Assembly 매핑에 저장되는 안정 ID입니다.">
+                <input className="text-input" value={part.id} readOnly data-testid="part-id" />
+              </Field>
+              <Field label="Name">
+                <input
+                  className="text-input"
+                  value={part.name}
+                  onChange={(e) => update((p) => renamePart(p, part.id, e.target.value))}
+                  data-testid="part-name"
+                />
+              </Field>
+              <div className="mini-note">
+                {PART_LABEL[part.kind]} · {part.geometrySource === 'imported' ? 'Imported CAD' : 'Native'} ·
+                Geometry Revision <strong>{part.geometryRevision}</strong>
+                {part.instanceOf ? ` · instance of ${part.instanceOf}` : ''}
+                {part.lightSourceId != null ? ` · Source ${part.lightSourceId + 1}` : ''}
+              </div>
+              <div className="toggle-grid">
+                <Toggle
+                  label="Enabled (optical)"
+                  checked={part.enabled}
+                  onChange={(v) => editPart((x) => void (x.enabled = v))}
+                />
+                <Toggle
+                  label="Visible"
+                  checked={part.visible}
+                  onChange={(v) => editPart((x) => void (x.visible = v))}
+                />
+              </div>
+            </Section>
+            {size && (
+              <Section title="Native geometry">
+                <div className="field-grid">
+                  <Field label="Size X" unit="mm">
+                    <NumberInput
+                      value={size.x}
+                      min={0.001}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        if (!x.native) return;
+                        x.native.sizeMm = { ...x.native.sizeMm, x: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Size Y" unit="mm">
+                    <NumberInput
+                      value={size.y}
+                      min={0.001}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        if (!x.native) return;
+                        x.native.sizeMm = { ...x.native.sizeMm, y: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                </div>
+                <div className="field-grid">
+                  <Field label="Size Z" unit="mm">
+                    <NumberInput
+                      value={size.z}
+                      min={0.001}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        if (!x.native) return;
+                        x.native.sizeMm = { ...x.native.sizeMm, z: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Inner surface">
+                    <SelectField
+                      label=""
+                      value={part.native?.surface ?? 'planar'}
+                      options={[
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'serration', label: 'Physical serration' },
+                        { value: 'lenticular', label: 'Lenticular' },
+                      ]}
+                      onChange={(v) =>
+                        editPart((x) => {
+                          if (x.native) x.native.surface = v;
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
+                <div className="field-grid">
+                  <Field label="Position X" unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm.x}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.positionMm = { ...x.transform.positionMm, x: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Position Y" unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm.y}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.positionMm = { ...x.transform.positionMm, y: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                </div>
+                <div className="field-grid">
+                  <Field label="Position Z" unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm.z}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.positionMm = { ...x.transform.positionMm, z: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Rotation Z" unit="deg">
+                    <NumberInput
+                      value={part.transform.rotationDeg.z}
+                      min={-180}
+                      max={180}
+                      digits={1}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.rotationDeg = { ...x.transform.rotationDeg, z: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                </div>
+              </Section>
+            )}
+            <Section title="Optical role & properties">
+              <SelectField
+                label="Optical role"
+                value={part.opticalRole}
+                options={(Object.keys(OPTICAL_ROLE_LABEL) as OpticalRole[]).map((role) => ({
+                  value: role,
+                  label: OPTICAL_ROLE_LABEL[role],
+                }))}
+                onChange={(v) => editPart((x) => void (x.opticalRole = v))}
+              />
+              {part.opticalRole === 'dielectric' && (
+                <div className="field-grid">
+                  <Field label="Refractive index n">
+                    <NumberInput
+                      value={props.refractiveIndex ?? 1.49}
+                      min={1}
+                      max={3}
+                      digits={3}
+                      onChange={(v) => editPart((x) => void (x.opticalProperties.refractiveIndex = v))}
+                    />
+                  </Field>
+                  <Field label="Absorption" unit="1/mm">
+                    <NumberInput
+                      value={props.absorptionCoefficient ?? 0}
+                      min={0}
+                      max={1}
+                      digits={5}
+                      onChange={(v) => editPart((x) => void (x.opticalProperties.absorptionCoefficient = v))}
+                    />
+                  </Field>
+                </div>
+              )}
+              {(part.opticalRole === 'guard' || part.opticalRole === 'reflector') && (
+                <>
+                  <RangeField
+                    label="Reflectance"
+                    unit="%"
+                    min={0}
+                    max={100}
+                    step={0.5}
+                    digits={1}
+                    value={(props.reflectance ?? 0) * 100}
+                    onChange={(v) => editPart((x) => void (x.opticalProperties.reflectance = v / 100))}
+                  />
+                  <RangeField
+                    label="Diffuse share"
+                    unit="%"
+                    min={0}
+                    max={100}
+                    step={1}
+                    digits={0}
+                    value={(props.diffuseRatio ?? 0) * 100}
+                    onChange={(v) => editPart((x) => void (x.opticalProperties.diffuseRatio = v / 100))}
+                  />
+                  <div className="mini-note">
+                    나머지 {(100 - Math.round((props.reflectance ?? 0) * 100))}% 는 흡수됩니다. Guard ON/OFF와
+                    Reflectance는 Ray Tracing 광유출 KPI에 직접 반영됩니다.
+                  </div>
+                </>
+              )}
+            </Section>
+            <Section title="CAD B-Rep (Worker)" defaultOpen={false}>
+              <CadBrepPanel project={project} />
+            </Section>
+            <Section title="Part operations">
+              <div className="export-row">
+                <button
+                  type="button"
+                  className="btn tiny"
+                  onClick={() => {
+                    const copy = duplicatePart(project, part.id);
+                    if (copy) onSelect({ kind: 'part', partId: copy.id });
+                  }}
+                  data-testid="duplicate-part"
+                >
+                  Duplicate
+                </button>
+                <button
+                  type="button"
+                  className="btn tiny danger"
+                  disabled={part.kind === 'lgp'}
+                  onClick={() => {
+                    update((p) => void deletePart(p, part.id));
+                    onSelect(null);
+                    onMessage(`${part.name} 삭제됨`);
+                  }}
+                  data-testid="delete-part"
+                >
+                  Delete
+                </button>
+              </div>
+              <div className="mini-note">
+                Replace with STEP / Import / Export는 CP4에서 연결됩니다. Imported Part는 Position·Rotation과
+                Optical Property를 편집할 수 있습니다.
+              </div>
+            </Section>
+          </>
+        );
+      }
+      case 'serration':
+        return (
+          <Section title="Effective Serration">
+            <Toggle
+              label="Enable equivalent serration"
+              checked={project.serration.enabled}
+              onChange={(v) => update((p) => void (p.serration.enabled = v))}
+              testId="serration-toggle"
+            />
+            <div className="field-grid">
+              <Field label="Reference full angle" unit="deg">
+                <NumberInput
+                  value={project.serration.referenceFullAngleDeg}
+                  min={10}
+                  max={179}
+                  digits={1}
+                  onChange={(v) => update((p) => void (p.serration.referenceFullAngleDeg = v))}
+                />
+              </Field>
+              <Field label="Horizontal expansion" unit="×">
+                <NumberInput
+                  value={project.serration.horizontalExpansion}
+                  min={1}
+                  max={4}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.serration.horizontalExpansion = v))}
+                  testId="serration-expansion"
+                />
+              </Field>
+            </div>
+            <Field label="Target full angle" unit="deg" hint="Reference × expansion. 60° × 2 = 120°.">
+              <NumberInput
+                value={project.serration.referenceFullAngleDeg * project.serration.horizontalExpansion}
+                min={10}
+                max={180}
+                digits={1}
+                onChange={(v) => update((p) => void (p.serration.targetFullAngleDeg = v))}
+              />
+            </Field>
+            <div className="toggle-grid">
+              <Toggle
+                label="Preserve vertical angle"
+                checked={project.serration.preserveVertical}
+                onChange={(v) => update((p) => void (p.serration.preserveVertical = v))}
+              />
+              <Toggle
+                label="Preserve optical power"
+                checked={project.serration.preservePower}
+                onChange={(v) => update((p) => void (p.serration.preservePower = v))}
+              />
+            </div>
+            <div className="mini-note">
+              상태: {serration.active ? '적용 중' : '미적용'} · H ×{project.serration.horizontalExpansion} ·{' '}
+              {project.serration.referenceFullAngleDeg}° → {project.serration.targetFullAngleDeg}°
+              {serration.reason ? ` · ${serration.reason}` : ''}
+            </div>
+            <div className="mini-note">
+              Physical serration CAD Surface가 LGP 입광면에 지정되면 등가 모델은 자동으로 꺼집니다(광확산 이중
+              계산 금지). 미세구조 해석 정확도는 Tessellation과 Ray Sampling 해상도에 의존합니다.
+            </div>
+          </Section>
         );
       case 'solver':
       default:
