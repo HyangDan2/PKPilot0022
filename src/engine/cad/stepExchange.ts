@@ -265,6 +265,7 @@ export class ImportedShapeCache {
       const splitStart = Date.now();
       const bodies = new Map<string, StoredBody>();
       let bodyIndex = 0;
+      let shellBodies = 0;
       for (let root = 1; root <= roots; root += 1) {
         const transferred = reader.TransferRoot(root);
         if (!transferred) {
@@ -292,6 +293,7 @@ export class ImportedShapeCache {
             shellExplorer.Next();
           }
           shellExplorer.delete();
+          shellBodies += parts.length;
         }
         if (parts.length === 0) parts.push(rootShape);
         const rootName = products[root - 1]?.name ?? `Root ${root}`;
