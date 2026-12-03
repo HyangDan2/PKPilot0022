@@ -18,7 +18,7 @@
 | Serration ON/OFF (Imported LGP, 3,000 rays) | 수평 p50 **17.1° → 34.2°**, p75 **26.7° → 53.5°**, 입광 파워 동일 (4.3607 W) |
 | Mixing (U ≥ 0.5) | **22.03 → 4.22 mm**, ROI-end Uniformity **0.611 → 0.680** (U ≥ 0.6: 24.84 → 7.97 mm) |
 | Detector 위치별 광량 | X=2/10/15/20/28 mm → **4.0946 / 4.0732 / 4.0598 / 4.0465 / 4.0253 W**, **4.6 ms/위치**, 재추적 0 |
-| 앱 번들 | 880.84 kB (CP3 851 kB + 30 kB) · cad.worker 84.85 kB · WASM 22.9 MB 별도 |
+| 앱 번들 | **882.12 kB** (gzip 248.33 · CP3 851 kB + 31 kB) · cad.worker 84.85 kB · WASM 22.9 MB 별도 · build 4.22 s |
 
 ## 1. CP4 — STEP Part / Assembly Import & Export (§4, §5, §6)
 
@@ -140,7 +140,7 @@ assembly.step + manifest checks), STEP 신규 Import(13 Body → 27 Parts, 미�
 ```
 npx tsc --noEmit
 npx vitest run                          # 15 files, 186 tests (CP1~CP3 168 + CP4 8 + CP5 6 + CP6 4)
-npm run build                           # dist 880.84 kB + cad.worker + 22.9 MB WASM
+npm run build                           # dist 882.12 kB + cad.worker 84.85 kB + 22.9 MB WASM
 npx vite-node scripts/r2-cp4-cp6-acceptance.ts
 python3 scripts/r2-cp4-6-smoke.py       # Chromium /PKPilot0022/ 16/16
 ```
