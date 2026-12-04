@@ -30,8 +30,8 @@ Engine:             GEISLI Engine v2.0
 Release:            R2.0.0-poc.2
 Base Commit:        0a4eab29e5f1224208831ca69073b8481de7b9e2
 Branch:             fix/r2-poc-geometry-performance
-Commit SHA:         <branch head — PR 참조>
-PR URL:             <PR 참조>
+Commit SHA:         9e1b553 / 9216dbb / e96433a / 1950809 (엔진 → UI → 문서 → 스크린샷)
+PR URL:             https://github.com/HyangDan2/PKPilot0022/pull/3 (base: feat/r2-poc-cad)
 
 FIX-01~09 Status:
   FIX-01 Native CAD ↔ Rendering Geometry 불일치          DONE
@@ -201,7 +201,7 @@ Object Tree에서 Visibility·Optical Enable 분리, Rename/Duplicate/Delete/Rep
 | 단위 테스트 200 | `npx vitest run` |
 | 성능·정확도 원자료 | `npx vite-node scripts/profile-r2poc.ts` 출력 |
 | Detector Preview 시간 | `npx vite-node scripts/preview-bench.ts` |
-| 브라우저 UAT 23항목 | `python3 scripts/uat-r2poc.py` (Pages subpath) |
+| 브라우저 UAT 23항목 | `python3 scripts/uat-r2poc.py` (Pages subpath) — 2회 연속 23/23 PASS |
 | 스크린샷 (대표 3장) | `screenshots/r2poc-01-design-guards.png`, `r2poc-02-detector-drag.png`, `r2poc-03-analysis-accounting.png` |
 | STEP Round-trip | `tests/r2poc2-geometry-solver.test.ts` (실 OpenCascade WASM) |
 
