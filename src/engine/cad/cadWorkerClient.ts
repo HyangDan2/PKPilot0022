@@ -124,8 +124,19 @@ export class CadPartSession {
     } as PartSyncResult;
   }
 
-  async mesh(partId: string): Promise<PartMeshData> {
-    const message = await this.post<CadWorkerResponse>({ type: 'part-mesh', partId });
+  async mesh(
+    partId: string,
+    quality: { linearDeflectionMm: number; angularDeflectionRad: number } = {
+      linearDeflectionMm: 0.05,
+      angularDeflectionRad: 0.3,
+    },
+  ): Promise<PartMeshData> {
+    const message = await this.post<CadWorkerResponse>({
+      type: 'part-mesh',
+      partId,
+      linearDeflectionMm: quality.linearDeflectionMm,
+      angularDeflectionRad: quality.angularDeflectionRad,
+    });
     if (message.type !== 'mesh') throw new Error('Unexpected CAD worker response for part-mesh');
     return message.mesh;
   }

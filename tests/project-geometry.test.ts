@@ -55,8 +55,11 @@ describe('WO-01 geometry kernel', () => {
     project.shading.mode = 'reference';
     const scene = buildScene(project);
     expect(scene.surfaces.some((s) => s.id === SURFACE_ID.SHADING_ABSORBER)).toBe(false);
+    // The top face is the LGP Part's B-Rep face: its origin is the face centre,
+    // so the exposed span is read in world space (origin + extent).
     const top = scene.surfaces.find((s) => s.id === SURFACE_ID.LGP_TOP)!;
-    expect(top.uMin).toBe(0);
+    expect(top.origin.x + top.uMin).toBeCloseTo(0, 9);
+    expect(top.origin.x + top.uMax).toBeCloseTo(project.geometry.lgp.length, 9);
   });
 
   it('Physical shading mode masks the top face and adds an absorber', () => {
@@ -65,7 +68,8 @@ describe('WO-01 geometry kernel', () => {
     project.shading.length = 6;
     const scene = buildScene(project);
     const top = scene.surfaces.find((s) => s.id === SURFACE_ID.LGP_TOP)!;
-    expect(top.uMin).toBe(6);
+    expect(top.origin.x + top.uMin).toBeCloseTo(6, 9);
+    expect(top.origin.x + top.uMax).toBeCloseTo(project.geometry.lgp.length, 9);
     expect(scene.surfaces.some((s) => s.id === SURFACE_ID.SHADING_ABSORBER)).toBe(true);
   });
 
@@ -111,7 +115,7 @@ describe('P0 project schema', () => {
     expect(p.schemaVersion).toBe('1.3.0');
     expect(p.parts.length).toBeGreaterThanOrEqual(1);
     expect(p.parts.find((part) => part.kind === 'lgp')?.id).toBe('part-lgp');
-    expect(p.metadata.engine).toBe('GEISLI Engine v1.0');
+    expect(p.metadata.engine).toBe('GEISLI Engine v2.0');
   });
 
   it('validates the demo project without errors or warnings', () => {

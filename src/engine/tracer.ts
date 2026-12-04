@@ -2,7 +2,8 @@ import { CLASSIFICATION_CODE, INTERACTION_CODE, NUMERIC, SURFACE_ID } from './co
 import { DetectorRecorder } from './detector';
 import type { DetectionResult } from './detector';
 import type { Scene, SurfaceDef } from './geometry';
-import { buildScene, intersectImported, intersectScene } from './geometry';
+import { buildScene, intersectImported } from './geometry';
+import { sceneIndex } from './sceneIndex';
 import type { HybridBody, ImportedMeshData } from './cad/imported';
 import { importedExitSurface } from './cad/imported';
 import { mulberry32, mixSeed } from './emission';
@@ -12,6 +13,7 @@ import { activeLed, activeReflector, activeShading } from './project';
 import type { ProjectFile } from './project';
 import { effectiveSerration, expandHorizontalDirection } from './serration';
 import type {
+  TraceProfile,
   EnergyReport,
   InteractionType,
   MeasureSegmentCache,
@@ -62,9 +64,32 @@ export interface TraceOptions {
    * mode that draws the path clipped at the scene bound instead.
    */
   escapeRenderMode?: 'impact' | 'bounds';
+  /**
+   * WO-R2-POC-CORRECTION §5.3 — solver mode.
+   *   deterministic (default) — every Fresnel branch is followed
+   *   fast                    — probabilistic Fresnel + Russian Roulette
+   *   auto                    — fast when the run is large or Guards are active
+   */
+  solver?: SolverKind | 'auto';
+  /** Collect solver counters (guards hits, branches, RR) into TraceResult.profile. */
+  profile?: boolean;
+  /** Fast solver — Russian Roulette start bounce (default 8). */
+  rrStartBounce?: number;
+  /** Fast solver — minimum survival probability of Russian Roulette (default 0.1). */
+  rrMinSurvival?: number;
+  /** Fast solver — weight floor as a fraction of the ray power (default 0.05). */
+  rrWeightFloor?: number;
+  /**
+   * Deterministic solver — a split branch smaller than this share of the ray's
+   * own power is booked as Residual instead of traced (§5.5). Default 0.001.
+   */
+  branchFloorShare?: number;
   onProgress?: (done: number, total: number) => void;
   shouldCancel?: () => boolean;
 }
+
+export type SolverKind = 'deterministic' | 'fast';
+export type { TraceProfile } from './types';
 
 interface OpticalModel {
   nLgp: number;
@@ -85,6 +110,14 @@ interface OpticalModel {
   imported: HybridBody[];
   /** CP2 §11 — 'impact' (default) or 'bounds' (diagnostic render extension). */
   escapeRender: 'impact' | 'bounds';
+  /** Deterministic branch floor as a share of the ray power. */
+  branchFloorShare: number;
+  solver: SolverKind;
+  /** Fast solver: probability floor and start bounce of Russian Roulette. */
+  rrStartBounce: number;
+  rrMinSurvival: number;
+  /** Fast solver: relative power below which RR is considered (fraction of ray power). */
+  rrWeightFloor: number;
   eps: number;
   minPowerAbs: number;
   minPowerFraction: number;
@@ -442,6 +475,38 @@ function pushDetail(
   });
 }
 
+
+/**
+ * WO-R2-POC-CORRECTION §5.4 — Russian Roulette.
+ *
+ * Once a branch falls below `rrWeightFloor` of the ray's initial power and has
+ * done at least `rrStartBounce` bounces, it survives with p = w / floor (clamped
+ * to `rrMinSurvival`) and its weight is divided by p. The estimator stays
+ * unbiased (E[w] is preserved), so the killed share is NOT booked as absorbed or
+ * residual power — it is a Monte Carlo sample, not a physical sink. The counters
+ * report how often it happened so the variance can be judged.
+ */
+function russianRoulette(
+  s: { power: number; bounce: number },
+  initialPower: number,
+  model: OpticalModel,
+  rng: () => number,
+  profile: TraceProfile,
+): boolean {
+  if (s.bounce < model.rrStartBounce) return false;
+  const floor = model.rrWeightFloor * initialPower;
+  if (floor <= 0 || s.power >= floor) return false;
+  const p = Math.max(model.rrMinSurvival, s.power / floor);
+  if (rng() >= p) {
+    profile.rrKilled += 1;
+    profile.rrKilledPower += s.power;
+    return true;
+  }
+  s.power /= p;
+  profile.rrSurvived += 1;
+  return false;
+}
+
 /**
  * Trace one emitted ray through the scene, splitting at every dielectric and
  * reflector interface. Branches are followed depth-first with an explicit
@@ -465,6 +530,8 @@ interface BranchEnergy {
   entranceTransmitted: number;
   entranceFirstEntry: number;
   entranceReEntry: number;
+  /** §4.5 — power leaving through the top face into the out-coupling side. */
+  guidedPower: number;
 }
 
 function traceEmittedRay(
@@ -477,15 +544,17 @@ function traceEmittedRay(
   detail: SegmentDetailSink | null,
   recorder: DetectorRecorder | null,
   measure: MeasureCacheBuilder | null,
-  shouldCancel?: () => boolean,
+  shouldCancel: (() => boolean) | undefined,
+  profile: TraceProfile,
 ): { outcome: BranchOutcome; segments: number; energy: BranchEnergy; absorbed: number; residual: number } {
+  const index = sceneIndex(scene);
   const emissionAngleDeg = (Math.acos(Math.min(1, Math.max(-1, ray.direction.x))) * 180) / Math.PI;
   const minPower = Math.max(model.minPowerAbs, model.minPowerFraction * ray.power);
   // Branch floor: a split branch below this share of the ray's own power is
   // booked as residual instead of being traced. Without it an (almost) closed
   // diffuse cavity spawns an exponential tree of 1e-6 branches that never
   // reaches the power threshold within the segment budget.
-  const branchFloor = Math.max(minPower, 0.001 * ray.power);
+  const branchFloor = Math.max(minPower, model.branchFloorShare * ray.power);
   const stack: BranchState[] = [];
   let absorbedPower = 0;
   let residualPower = 0;
@@ -510,6 +579,7 @@ function traceEmittedRay(
     entranceTransmitted: 0,
     entranceFirstEntry: 0,
     entranceReEntry: 0,
+    guidedPower: 0,
   };
 
   const account = (o: BranchOutcome): void => {
@@ -598,7 +668,9 @@ function traceEmittedRay(
         break;
       }
 
-      const hit = intersectScene(scene, s.px, s.py, s.pz, s.dx, s.dy, s.dz);
+      profile.intersectionCalls += 1;
+      const hitIdx = index.nearest(s.px, s.py, s.pz, s.dx, s.dy, s.dz);
+      const hitT = index.hitT;
       // ---- CP5 §8 — Hybrid intersection: the nearest valid impact wins ------
       // Analytical candidates (native Parts) and mesh/BVH candidates (imported
       // CAD Bodies) compete on distance; neither is preferred by construction.
@@ -606,7 +678,11 @@ function traceEmittedRay(
         model.imported.length > 0
           ? intersectImported(scene, s.px, s.py, s.pz, s.dx, s.dy, s.dz)
           : null;
-      if (ihit && (!hit || ihit.t < hit.t)) {
+      // A mesh face that coincides with an analytical boundary (an imported LGP
+      // under the shading plane, an imported Reflector under its analytic plane)
+      // must not win by a floating-point hair: the boundary condition keeps
+      // priority, so the same impact is classified the same way in both solvers.
+      if (ihit && (hitIdx < 0 || ihit.t < hitT - 1e-9)) {
         const body = ihit.body;
         const roleCode = body.triRole[ihit.triangle];
         const nOut = ihit.normal;
@@ -700,6 +776,15 @@ function traceEmittedRay(
               : inter.refracted;
           const reflectedPower = incidentPower * inter.reflectance;
           const transmittedPower = inter.tir ? 0 : incidentPower * inter.transmittance;
+          // §5.3 — in the fast solver the interface outcome is SAMPLED, so the
+          // entrance bookkeeping must record the sampled weight, not the
+          // deterministic Fresnel fraction (E[1{transmit}] = T, so E[w·1] = T·w).
+          const fastInterface = model.solver === 'fast';
+          let fastTransmit = false;
+          if (fastInterface) {
+            const total = reflectedPower + transmittedPower;
+            fastTransmit = transmittedDir !== null && total > 0 && rng() < transmittedPower / total;
+          }
           const isFirstEntry = guideCrossing && !s.enteredCadGuide;
           const interaction: InteractionType = inter.tir
             ? 'tir'
@@ -716,24 +801,71 @@ function traceEmittedRay(
           recorder?.segment(
             s.px, s.py, s.pz, ihit.point.x, ihit.point.y, ihit.point.z,
             segStartPower, ihit.t, s.medium !== 'air',
-            guideCrossing ? { transmittedPower, isFirstEntry } : undefined,
+            guideCrossing
+              ? { transmittedPower: fastInterface ? (fastTransmit ? incidentPower : 0) : transmittedPower, isFirstEntry }
+              : undefined,
           );
           if (guideCrossing) {
             branchEnergy.entranceIncident += incidentPower;
-            branchEnergy.entranceReflected += reflectedPower;
-            branchEnergy.entranceTransmitted += transmittedPower;
-            if (isFirstEntry) {
-              branchEnergy.entranceFirstEntry += transmittedPower;
-              branchEnergy.coupledPower += transmittedPower;
-              if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
-              else branchEnergy.coupledDirectPower += transmittedPower;
+            if (fastInterface) {
+              if (fastTransmit) {
+                branchEnergy.entranceTransmitted += incidentPower;
+                if (isFirstEntry) {
+                  branchEnergy.entranceFirstEntry += incidentPower;
+                  branchEnergy.coupledPower += incidentPower;
+                  if (s.usedReflector) branchEnergy.coupledReflectorPower += incidentPower;
+                  else branchEnergy.coupledDirectPower += incidentPower;
+                } else {
+                  branchEnergy.entranceReEntry += incidentPower;
+                }
+              } else {
+                branchEnergy.entranceReflected += incidentPower;
+              }
             } else {
-              branchEnergy.entranceReEntry += transmittedPower;
+              branchEnergy.entranceReflected += reflectedPower;
+              branchEnergy.entranceTransmitted += transmittedPower;
+              if (isFirstEntry) {
+                branchEnergy.entranceFirstEntry += transmittedPower;
+                branchEnergy.coupledPower += transmittedPower;
+                if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
+                else branchEnergy.coupledDirectPower += transmittedPower;
+              } else {
+                branchEnergy.entranceReEntry += transmittedPower;
+              }
             }
           }
 
           const bounce = s.bounce + 1;
           const seedNext = mixSeed(s.seed, bounce, 0xc4d5);
+          if (fastInterface) {
+            // §5.3 — sample ONE branch with the Fresnel probability; the ray keeps
+            // its full incident power, so E[picked] = the deterministic split.
+            const chooseTransmit = fastTransmit;
+            const dir = chooseTransmit && transmittedDir ? transmittedDir : inter.reflected;
+            const medium: Medium = chooseTransmit ? (entering ? 'cad' : 'air') : s.medium;
+            profile.fresnelEvaluations += 1;
+            s.px = ihit.point.x + dir.x * model.eps;
+            s.py = ihit.point.y + dir.y * model.eps;
+            s.pz = ihit.point.z + dir.z * model.eps;
+            s.dx = dir.x; s.dy = dir.y; s.dz = dir.z;
+            s.power = incidentPower;
+            s.bounce = bounce;
+            s.medium = medium;
+            s.cadBodyId = medium === 'cad' ? body.partId : null;
+            s.cadN = medium === 'cad' ? body.refractiveIndex : 0;
+            s.cadAlpha = medium === 'cad' ? body.absorptionCoefficient : 0;
+            s.seed = mixSeed(seedNext, 1, 0xc4d5);
+            s.lastSurfaceId = importedExitSurface(body, nOut);
+            s.enteredCadGuide = s.enteredCadGuide || guideCrossing;
+            if (medium === 'cad' && !inter.tir) s.internalReflections += 1;
+            if (inter.tir) s.tirCount += 1;
+            rng = mulberry32(s.seed);
+            if (russianRoulette(s, ray.power, model, rng, profile)) {
+              branchOutcome = finish(s, 'power-threshold', body.surfaceId, 0);
+              break;
+            }
+            continue;
+          }
           const transmitDominant = transmittedPower > reflectedPower && transmittedDir !== null;
           const mainDir = transmitDominant && transmittedDir ? transmittedDir : inter.reflected;
           const mainPower = transmitDominant ? transmittedPower : reflectedPower;
@@ -743,6 +875,7 @@ function traceEmittedRay(
           const altMedium: Medium = transmitDominant ? s.medium : entering ? 'cad' : 'air';
 
           if (altPower > branchFloor && altDir) {
+            profile.branchSplits += 1;
             stack.push({
               px: ihit.point.x + altDir.x * model.eps,
               py: ihit.point.y + altDir.y * model.eps,
@@ -757,7 +890,7 @@ function traceEmittedRay(
               pathLength: s.pathLength,
               usedReflector: s.usedReflector,
               enteredLgp: s.enteredLgp,
-              enteredCadGuide: s.enteredCadGuide || guideCrossing,
+              enteredCadGuide: altMedium === 'cad' ? true : s.enteredCadGuide,
               internalReflections: s.internalReflections + (s.medium === 'cad' && !inter.tir ? 1 : 0),
               tirCount: s.tirCount + (inter.tir ? 1 : 0),
               lastSurfaceId: body.surfaceId,
@@ -868,7 +1001,7 @@ function traceEmittedRay(
         branchOutcome = finish(s, 'absorbed', body.surfaceId, 0);
         break;
       }
-      if (!hit) {
+      if (hitIdx < 0) {
         // CP2 §11 — Impact Position Clipping. A ray that leaves the scene has
         // no further impact; its render segment is not extended. Physics does not
         // stop here: the detector observation and the measurement cache still
@@ -907,18 +1040,21 @@ function traceEmittedRay(
         break;
       }
 
-      const surf = hit.surface;
+      const surf = scene.surfaces[hitIdx];
+      const hx = s.px + s.dx * hitT;
+      const hy = s.py + s.dy * hitT;
+      const hz = s.pz + s.dz * hitT;
       const cosOut = s.dx * surf.normal.x + s.dy * surf.normal.y + s.dz * surf.normal.z;
       const incidentAngleDeg = (Math.acos(Math.min(1, Math.abs(cosOut))) * 180) / Math.PI;
       const mediumAlpha = s.medium === 'lgp' ? model.alphaBulk : s.medium === 'cad' ? s.cadAlpha : 0;
       const incidentPower =
         s.medium !== 'air' && model.bulkAbsorption
-          ? beerLambert(s.power, mediumAlpha, hit.t)
+          ? beerLambert(s.power, mediumAlpha, hitT)
           : s.power;
       absorbedPower += s.power - incidentPower;
       const segStartPower = s.power;
       const segPathStart = s.pathLength;
-      s.pathLength += hit.t;
+      s.pathLength += hitT;
 
       // ---- Physical shading boundary (PHY-FIX-06) ---------------------------
       //   absorbing  : T = 0, A = absorptance, R = 1 − A  (specular back into LGP)
@@ -948,14 +1084,14 @@ function traceEmittedRay(
           z: s.dz - 2 * (s.dx * facing.x + s.dy * facing.y + s.dz * facing.z) * facing.z,
         };
         builder.push(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          s.px, s.py, s.pz, hx, hy, hz,
           rayIndex, surf.id, segStartPower, segPathStart,
           emissionAngleDeg, ray.sourceId,
           reflectFraction > 0 ? 'specular-reflect' : 'absorption', 'absorbed',
           s.medium,
         );
         pushDetail(
-          detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
+          detail, vec3(s.px, s.py, s.pz), vec3(hx, hy, hz), hitT, surf, s.medium,
           segStartPower, incidentPower, reflected, 0, absorbed, incidentAngleDeg,
           null, incidentAngleDeg, s.medium === 'lgp' ? model.nLgp : s.medium === 'cad' ? s.cadN : 1,
           s.medium === 'lgp' ? model.nLgp : s.medium === 'cad' ? s.cadN : 1, null,
@@ -963,11 +1099,11 @@ function traceEmittedRay(
           s.branch,
         );
         recorder?.segment(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-          segStartPower, hit.t, s.medium !== 'air',
+          s.px, s.py, s.pz, hx, hy, hz,
+          segStartPower, hitT, s.medium !== 'air',
         );
         measure?.push(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          s.px, s.py, s.pz, hx, hy, hz,
           segStartPower, s.medium, surf.id, 0, rayIndex,
         );
         segmentCount++;
@@ -978,9 +1114,9 @@ function traceEmittedRay(
           branchOutcome = finish(s, 'absorbed', surf.id, 0);
           break;
         }
-        s.px = hit.point.x + reflDir.x * model.eps;
-        s.py = hit.point.y + reflDir.y * model.eps;
-        s.pz = hit.point.z + reflDir.z * model.eps;
+        s.px = hx + reflDir.x * model.eps;
+        s.py = hy + reflDir.y * model.eps;
+        s.pz = hz + reflDir.z * model.eps;
         s.dx = reflDir.x;
         s.dy = reflDir.y;
         s.dz = reflDir.z;
@@ -995,18 +1131,19 @@ function traceEmittedRay(
       // what makes Guard ON/OFF change the leakage KPI.
       const guard = model.guards.get(surf.id);
       if (guard) {
+        profile.guardHits += 1;
         if (cosOut >= 0) {
           // Back side of a housing wall: opaque, fully absorbing.
           absorbedPower += incidentPower;
           branchEnergy.guardIncident += incidentPower;
           branchEnergy.guardAbsorbed += incidentPower;
           builder.push(
-            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            s.px, s.py, s.pz, hx, hy, hz,
             rayIndex, surf.id, segStartPower, segPathStart,
             emissionAngleDeg, ray.sourceId, 'absorption', 'absorbed', s.medium,
           );
           measure?.push(
-            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            s.px, s.py, s.pz, hx, hy, hz,
             segStartPower, s.medium, surf.id, 0, rayIndex,
           );
           segmentCount++;
@@ -1023,25 +1160,25 @@ function traceEmittedRay(
         const diffPower = outPower * guard.diffuseRatio;
         const isDiffuseDominant = diffPower > specPower;
         builder.push(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          s.px, s.py, s.pz, hx, hy, hz,
           rayIndex, surf.id, segStartPower, segPathStart,
           emissionAngleDeg, ray.sourceId,
           isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
           'absorbed', s.medium,
         );
         pushDetail(
-          detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
+          detail, vec3(s.px, s.py, s.pz), vec3(hx, hy, hz), hitT, surf, s.medium,
           segStartPower, incidentPower, outPower, 0, absorbed, incidentAngleDeg,
           null, incidentAngleDeg, 1, 1, null,
           isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
           s.branch,
         );
         recorder?.segment(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-          segStartPower, hit.t, s.medium !== 'air',
+          s.px, s.py, s.pz, hx, hy, hz,
+          segStartPower, hitT, s.medium !== 'air',
         );
         measure?.push(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          s.px, s.py, s.pz, hx, hy, hz,
           segStartPower, s.medium, surf.id, 0, rayIndex,
         );
         segmentCount++;
@@ -1072,9 +1209,9 @@ function traceEmittedRay(
           branchOutcome = finish(s, 'power-threshold', surf.id, 0);
           break;
         }
-        s.px = hit.point.x + mainDir.x * model.eps;
-        s.py = hit.point.y + mainDir.y * model.eps;
-        s.pz = hit.point.z + mainDir.z * model.eps;
+        s.px = hx + mainDir.x * model.eps;
+        s.py = hy + mainDir.y * model.eps;
+        s.pz = hz + mainDir.z * model.eps;
         s.dx = mainDir.x;
         s.dy = mainDir.y;
         s.dz = mainDir.z;
@@ -1092,16 +1229,17 @@ function traceEmittedRay(
 
       // ---- Reflector --------------------------------------------------------
       if (surf.id === SURFACE_ID.REFLECTOR) {
+        profile.reflectorHits += 1;
         const refl = model.reflector;
         if (!refl || cosOut >= 0) {
           absorbedPower += incidentPower;
           builder.push(
-            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            s.px, s.py, s.pz, hx, hy, hz,
             rayIndex, surf.id, segStartPower, segPathStart,
             emissionAngleDeg, ray.sourceId, 'absorption', 'absorbed', s.medium,
           );
           measure?.push(
-            s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+            s.px, s.py, s.pz, hx, hy, hz,
             segStartPower, s.medium, surf.id, 0, rayIndex,
           );
           segmentCount++;
@@ -1116,25 +1254,25 @@ function traceEmittedRay(
         const diffPower = outPower * (1 - refl.specularRatio);
         const isDiffuseDominant = diffPower > specPower;
         builder.push(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          s.px, s.py, s.pz, hx, hy, hz,
           rayIndex, surf.id, segStartPower, segPathStart,
           emissionAngleDeg, ray.sourceId,
           isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
           'reflector-assisted-coupling', s.medium,
         );
         pushDetail(
-          detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
+          detail, vec3(s.px, s.py, s.pz), vec3(hx, hy, hz), hitT, surf, s.medium,
           segStartPower, incidentPower, outPower, 0, absorbed, incidentAngleDeg,
           null, incidentAngleDeg, 1, 1, null,
           isDiffuseDominant ? 'lambertian-reflect' : 'specular-reflect',
           s.branch,
         );
         recorder?.segment(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-          segStartPower, hit.t, s.medium !== 'air',
+          s.px, s.py, s.pz, hx, hy, hz,
+          segStartPower, hitT, s.medium !== 'air',
         );
         measure?.push(
-          s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+          s.px, s.py, s.pz, hx, hy, hz,
           segStartPower, s.medium, surf.id, 0, rayIndex,
         );
         segmentCount++;
@@ -1148,11 +1286,38 @@ function traceEmittedRay(
         const altDir = isDiffuseDominant ? specDir : lamber;
         const altPower = isDiffuseDominant ? specPower : diffPower;
 
+        if (model.solver === 'fast') {
+          // §5.5 — one sampled reflection direction; the reflected power is the
+          // whole (1 − absorbed) share, so no second branch is created.
+          const chooseDiffuse = rng() < 1 - refl.specularRatio;
+          const dir = chooseDiffuse ? lamber : specDir;
+          s.px = hx + dir.x * model.eps;
+          s.py = hy + dir.y * model.eps;
+          s.pz = hz + dir.z * model.eps;
+          s.dx = dir.x; s.dy = dir.y; s.dz = dir.z;
+          s.power = outPower;
+          s.bounce = bounce;
+          s.medium = 'air';
+          s.cadBodyId = null;
+          s.cadN = 0;
+          s.cadAlpha = 0;
+          s.seed = mixSeed(seedNext, 1, 0x7a3);
+          s.usedReflector = true;
+          s.lastSurfaceId = surf.id;
+          rng = mulberry32(s.seed);
+          if (russianRoulette(s, ray.power, model, rng, profile)) {
+            branchOutcome = finish(s, 'power-threshold', surf.id, 0);
+            break;
+          }
+          continue;
+        }
+
         if (altPower > branchFloor) {
+          profile.branchSplits += 1;
           stack.push({
-            px: hit.point.x + altDir.x * model.eps,
-            py: hit.point.y + altDir.y * model.eps,
-            pz: hit.point.z + altDir.z * model.eps,
+            px: hx + altDir.x * model.eps,
+            py: hy + altDir.y * model.eps,
+            pz: hz + altDir.z * model.eps,
             dx: altDir.x, dy: altDir.y, dz: altDir.z,
             power: altPower, bounce, medium: 'air',
             cadBodyId: null, cadN: 0, cadAlpha: 0,
@@ -1176,9 +1341,9 @@ function traceEmittedRay(
           break;
         }
 
-        s.px = hit.point.x + mainDir.x * model.eps;
-        s.py = hit.point.y + mainDir.y * model.eps;
-        s.pz = hit.point.z + mainDir.z * model.eps;
+        s.px = hx + mainDir.x * model.eps;
+        s.py = hy + mainDir.y * model.eps;
+        s.pz = hz + mainDir.z * model.eps;
         s.dx = mainDir.x; s.dy = mainDir.y; s.dz = mainDir.z;
         s.power = mainPower;
         s.bounce = bounce;
@@ -1219,6 +1384,14 @@ function traceEmittedRay(
               preserveVertical: model.serration.preserveVertical,
             })
           : inter.refracted;
+      // §5.3 — the fast solver samples the interface outcome, so the entrance
+      // bookkeeping records the sampled weight (E[w·1{transmit}] = T·w).
+      const fastInterface = model.solver === 'fast';
+      let fastTransmit = false;
+      if (fastInterface) {
+        const total = reflectedPower + transmittedPower;
+        fastTransmit = transmittedDir !== null && total > 0 && rng() < transmittedPower / total;
+      }
 
       let interaction: InteractionType;
       if (inter.tir) interaction = 'tir';
@@ -1226,30 +1399,34 @@ function traceEmittedRay(
       else interaction = 'refraction-in';
 
       builder.push(
-        s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+        s.px, s.py, s.pz, hx, hy, hz,
         rayIndex, surf.id, segStartPower, segPathStart,
         emissionAngleDeg, ray.sourceId, interaction,
         inside ? 'internal-reflection' : 'direct-coupling', s.medium,
       );
       pushDetail(
-        detail, vec3(s.px, s.py, s.pz), hit.point, hit.t, surf, s.medium,
+        detail, vec3(s.px, s.py, s.pz), vec3(hx, hy, hz), hitT, surf, s.medium,
         segStartPower, incidentPower, reflectedPower, transmittedPower, 0,
         inter.incidentAngleDeg, inter.refractionAngleDeg, inter.reflectionAngleDeg,
         n1, n2, inter.reflectance, interaction,
         s.branch,
       );
       recorder?.segment(
-        s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
-        segStartPower, hit.t, s.medium !== 'air',
-        isEntranceCrossing ? { transmittedPower, isFirstEntry } : undefined,
+        s.px, s.py, s.pz, hx, hy, hz,
+        segStartPower, hitT, s.medium !== 'air',
+        isEntranceCrossing
+          ? { transmittedPower: fastInterface ? (fastTransmit ? incidentPower : 0) : transmittedPower, isFirstEntry }
+          : undefined,
       );
       measure?.push(
-        s.px, s.py, s.pz, hit.point.x, hit.point.y, hit.point.z,
+        s.px, s.py, s.pz, hx, hy, hz,
         segStartPower, s.medium, surf.id, 0, rayIndex,
       );
       segmentCount++;
 
       const bounce = s.bounce + 1;
+      if (bounce > profile.maxBouncesSeen) profile.maxBouncesSeen = bounce;
+      profile.bounces += 1;
       const seedNext = mixSeed(s.seed, bounce, 0xd3f1);
       const nextInternal = s.internalReflections + (inside && !inter.tir ? 1 : 0);
       const nextTir = s.tirCount + (inter.tir ? 1 : 0);
@@ -1258,18 +1435,67 @@ function traceEmittedRay(
         // booked separately. Coupling efficiency uses the FIRST entry only;
         // a later re-entry is reported but never counted twice.
         branchEnergy.entranceIncident += incidentPower;
-        branchEnergy.entranceReflected += reflectedPower;
-        branchEnergy.entranceTransmitted += transmittedPower;
-        if (isFirstEntry) {
-          branchEnergy.entranceFirstEntry += transmittedPower;
-          branchEnergy.coupledPower += transmittedPower;
-          if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
-          else branchEnergy.coupledDirectPower += transmittedPower;
+        if (fastInterface) {
+          if (fastTransmit) {
+            branchEnergy.entranceTransmitted += incidentPower;
+            if (isFirstEntry) {
+              branchEnergy.entranceFirstEntry += incidentPower;
+              branchEnergy.coupledPower += incidentPower;
+              if (s.usedReflector) branchEnergy.coupledReflectorPower += incidentPower;
+              else branchEnergy.coupledDirectPower += incidentPower;
+            } else {
+              branchEnergy.entranceReEntry += incidentPower;
+            }
+          } else {
+            branchEnergy.entranceReflected += incidentPower;
+          }
         } else {
-          branchEnergy.entranceReEntry += transmittedPower;
+          branchEnergy.entranceReflected += reflectedPower;
+          branchEnergy.entranceTransmitted += transmittedPower;
+          if (isFirstEntry) {
+            branchEnergy.entranceFirstEntry += transmittedPower;
+            branchEnergy.coupledPower += transmittedPower;
+            if (s.usedReflector) branchEnergy.coupledReflectorPower += transmittedPower;
+            else branchEnergy.coupledDirectPower += transmittedPower;
+          } else {
+            branchEnergy.entranceReEntry += transmittedPower;
+          }
         }
       }
 
+      // §4.5 — Guided Power: LGP-internal light that crosses the top face into
+      // the out-coupling side. It is an observation of the traced paths, not a
+      // new sink (the same power is also part of Final Escape).
+      if (inside && surf.id === SURFACE_ID.LGP_TOP) {
+        branchEnergy.guidedPower += fastInterface ? (fastTransmit ? incidentPower : 0) : transmittedPower;
+      }
+      if (fastInterface) {
+        // §5.3 — probabilistic Fresnel at the LGP boundary. P(T) = T / (R + T)
+        // and the surviving ray keeps the incident power; TIR (T = 0) always
+        // reflects exactly as the deterministic solver does.
+        const chooseTransmit = fastTransmit;
+        const dir = chooseTransmit && transmittedDir ? transmittedDir : inter.reflected;
+        const medium: Medium = chooseTransmit ? (inside ? 'air' : 'lgp') : s.medium;
+        profile.fresnelEvaluations += 1;
+        s.px = hx + dir.x * model.eps;
+        s.py = hy + dir.y * model.eps;
+        s.pz = hz + dir.z * model.eps;
+        s.dx = dir.x; s.dy = dir.y; s.dz = dir.z;
+        s.power = incidentPower;
+        s.bounce = bounce;
+        s.medium = medium;
+        s.seed = mixSeed(seedNext, 1, 0x1f2e);
+        s.enteredLgp = s.enteredLgp || (chooseTransmit && !inside);
+        s.internalReflections = nextInternal;
+        s.tirCount = nextTir;
+        s.lastSurfaceId = surf.id;
+        rng = mulberry32(s.seed);
+        if (russianRoulette(s, ray.power, model, rng, profile)) {
+          branchOutcome = finish(s, 'power-threshold', surf.id, 0);
+          break;
+        }
+        continue;
+      }
       const transmitDominant = transmittedPower > reflectedPower && transmittedDir !== null;
       const mainDir = transmitDominant && transmittedDir ? transmittedDir : inter.reflected;
       const mainPower = transmitDominant ? transmittedPower : reflectedPower;
@@ -1279,10 +1505,11 @@ function traceEmittedRay(
       const altMedium: Medium = transmitDominant ? s.medium : inside ? 'air' : 'lgp';
 
       if (altPower > branchFloor && altDir) {
+        profile.branchSplits += 1;
         stack.push({
-          px: hit.point.x + altDir.x * model.eps,
-          py: hit.point.y + altDir.y * model.eps,
-          pz: hit.point.z + altDir.z * model.eps,
+          px: hx + altDir.x * model.eps,
+          py: hy + altDir.y * model.eps,
+          pz: hz + altDir.z * model.eps,
           dx: altDir.x, dy: altDir.y, dz: altDir.z,
           power: altPower, bounce, medium: altMedium,
           cadBodyId: altMedium === 'air' ? null : s.cadBodyId,
@@ -1292,7 +1519,10 @@ function traceEmittedRay(
           seed: mixSeed(seedNext, 2, 0x1f2e),
           pathLength: s.pathLength,
           usedReflector: s.usedReflector,
-          enteredLgp: s.enteredLgp || enterLgp,
+          // A branch is "entered" only if THAT branch crossed into the guide.
+          // Inheriting the main branch's flag made a reflected branch's later
+          // first entry look like a re-entry and under-counted coupling.
+          enteredLgp: altMedium === 'lgp' ? true : s.enteredLgp,
           enteredCadGuide: s.enteredCadGuide,
           internalReflections: nextInternal,
           tirCount: nextTir,
@@ -1308,9 +1538,9 @@ function traceEmittedRay(
         break;
       }
 
-      s.px = hit.point.x + mainDir.x * model.eps;
-      s.py = hit.point.y + mainDir.y * model.eps;
-      s.pz = hit.point.z + mainDir.z * model.eps;
+      s.px = hx + mainDir.x * model.eps;
+      s.py = hy + mainDir.y * model.eps;
+      s.pz = hz + mainDir.z * model.eps;
       s.dx = mainDir.x; s.dy = mainDir.y; s.dz = mainDir.z;
       s.power = mainPower;
       s.bounce = bounce;
@@ -1359,7 +1589,25 @@ export interface TraceRun {
   detailRays: Map<number, RayPath>;
 }
 
-function buildOpticalModel(project: ProjectFile, options: TraceOptions, scene: Scene): OpticalModel {
+function resolveSolver(
+  project: ProjectFile,
+  options: TraceOptions,
+  scene: Scene,
+  rayCount: number,
+): SolverKind {
+  const mode = options.solver ?? project.simulation.solverMode ?? 'deterministic';
+  if (mode === 'deterministic' || mode === 'fast') return mode;
+  // auto: a Guard cavity is where branch explosion happens, and a large run is
+  // never inspected ray-by-ray — both are Fast Monte Carlo candidates.
+  return scene.guards.length > 0 || rayCount >= 2000 ? 'fast' : 'deterministic';
+}
+
+function buildOpticalModel(
+  project: ProjectFile,
+  options: TraceOptions,
+  scene: Scene,
+  rayCount: number,
+): OpticalModel {
   const reflector = activeReflector(project);
   return {
     nLgp: project.materials.lgp.refractiveIndex,
@@ -1390,6 +1638,11 @@ function buildOpticalModel(project: ProjectFile, options: TraceOptions, scene: S
     })(),
     imported: scene.imported,
     escapeRender: options.escapeRenderMode ?? 'impact',
+    branchFloorShare: options.branchFloorShare ?? 0.001,
+    solver: resolveSolver(project, options, scene, rayCount),
+    rrStartBounce: options.rrStartBounce ?? 8,
+    rrMinSurvival: options.rrMinSurvival ?? 0.1,
+    rrWeightFloor: options.rrWeightFloor ?? 0.05,
     eps: NUMERIC.SELF_INTERSECTION_EPS,
     minPowerAbs: options.minPowerAbs ?? project.simulation.minPowerAbs ?? NUMERIC.MIN_POWER_ABS,
     minPowerFraction:
@@ -1414,7 +1667,20 @@ export function traceRays(
 ): TraceRun {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const scene = buildScene(project, importedMeshes);
-  const model = buildOpticalModel(project, options, scene);
+  const model = buildOpticalModel(project, options, scene, rays.length);
+  const profile: TraceProfile = {
+    solver: model.solver,
+    intersectionCalls: 0,
+    fresnelEvaluations: 0,
+    branchSplits: 0,
+    guardHits: 0,
+    reflectorHits: 0,
+    bounces: 0,
+    maxBouncesSeen: 0,
+    rrKilled: 0,
+    rrSurvived: 0,
+    rrKilledPower: 0,
+  };
   const seed = options.seed ?? project.simulation.randomSeed;
   const builder = new TraceBufferBuilder(Math.max(4096, rays.length * 6));
   const byClassification = Object.fromEntries(
@@ -1445,6 +1711,7 @@ export function traceRays(
   let entranceTransmitted = 0;
   let entranceFirstEntry = 0;
   let entranceReEntry = 0;
+  let guidedPower = 0;
   const recorder = new DetectorRecorder(project);
   const measure = new MeasureCacheBuilder();
   const measureStride = Math.max(
@@ -1489,6 +1756,7 @@ export function traceRays(
       recorder,
       measureRay ? measure : null,
       options.shouldCancel,
+      profile,
     );
     const classification = classifyOutcome(outcome);
     recorder.endRay(classification);
@@ -1514,6 +1782,7 @@ export function traceRays(
     entranceTransmitted += branchEnergy.entranceTransmitted;
     entranceFirstEntry += branchEnergy.entranceFirstEntry;
     entranceReEntry += branchEnergy.entranceReEntry;
+    guidedPower += branchEnergy.guidedPower;
     sideLeakage += branchEnergy.sideLeakage;
     absorbedTerminal += branchEnergy.absorbedTerminal;
     terminatedPower += branchEnergy.terminatedPower;
@@ -1570,6 +1839,15 @@ export function traceRays(
     coupledReflectorPower,
     reflectorPower,
     guard: { incident: guardIncident, absorbed: guardAbsorbed, reflected: guardReflected },
+    optical: {
+      guardIncident,
+      guardReflected,
+      guardAbsorbed,
+      reEntry: entranceReEntry,
+      guided: guidedPower,
+      finalEscape: topLeakage + bottomLeakage + sideLeakage,
+      residual: residualPower,
+    },
     topLeakage,
     bottomLeakage,
     sideLeakage,
@@ -1607,6 +1885,7 @@ export function traceRays(
     buffer: builder.finalize(),
     detection,
     measurement: measure.finalize(processed),
+    profile: options.profile === false ? undefined : profile,
   };
   if (cancelled) result.summary.rays = processed;
   return { result, detailRays };

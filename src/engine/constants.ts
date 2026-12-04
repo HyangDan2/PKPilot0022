@@ -1,4 +1,4 @@
-/** GEISLI Engine v1.0 — physical constants, surface registry and material data. */
+/** GEISLI Engine v2.0 — physical constants, surface registry and material data. */
 
 /**
  * Stable surface identifiers. These are part of the Project JSON contract and

@@ -151,6 +151,17 @@ export interface PartConfig {
   opticalProperties: PartOpticalProperties;
   enabled: boolean;
   visible: boolean;
+  /**
+   * WO-R2-POC-CORRECTION §3.2 — air gap of a Guard, measured from the LGP
+   * boundary to the Guard's optical inner surface (mm). The solid centre is
+   * derived from it, so changing the wall thickness never changes the gap.
+   */
+  airGapMm?: number;
+  /**
+   * WO-R2-POC-CORRECTION §4.3 — the Upper Guard length follows the shading
+   * length until the user sets a manual length (auto-follow released).
+   */
+  autoFollow?: boolean;
   /** LED instance: the Part whose geometry this instance shares. */
   instanceOf?: string;
   /** LED instance: stable light-source index used by filters and emission. */
@@ -198,11 +209,45 @@ export const isGuardKind = (kind: PartKind): boolean => GUARD_KINDS.includes(kin
 /** Default guard geometry / optics. Guards are created disabled so that the */
 /** R1 workbench baseline is unchanged until a guard is switched on. */
 export const GUARD_DEFAULTS = {
-  gapMm: 0.3,
+  gapMm: 0.1,
   thicknessMm: 0.5,
   reflectance: 0.85,
   diffuseRatio: 0.9,
 } as const;
+
+/** WO-R2-POC-CORRECTION §8 — Tessellation Quality presets (initial linear deflection). */
+export type TessellationPreset = 'fast' | 'standard' | 'fine';
+
+export const TESSELATION_PRESETS: Record<
+  TessellationPreset,
+  { id: TessellationPreset; label: string; linearDeflectionMm: number; angularDeflectionRad: number }
+> = {
+  fast: { id: 'fast', label: 'Fast', linearDeflectionMm: 0.2, angularDeflectionRad: 0.5 },
+  standard: { id: 'standard', label: 'Standard', linearDeflectionMm: 0.05, angularDeflectionRad: 0.3 },
+  fine: { id: 'fine', label: 'Fine', linearDeflectionMm: 0.01, angularDeflectionRad: 0.15 },
+};
+
+export interface TessellationQuality {
+  preset: TessellationPreset;
+  /** Effective linear deflection actually used by the CAD kernel (mm). */
+  linearDeflectionMm: number;
+  /** Effective angular deflection (rad). */
+  angularDeflectionRad: number;
+}
+
+/** Resolve the project tessellation setting into the kernel parameters. */
+export function tessellationQuality(project: {
+  tessellation?: { preset?: TessellationPreset; linearDeflectionMm?: number; angularDeflectionRad?: number };
+}): TessellationQuality {
+  const stored = project.tessellation;
+  const preset = stored?.preset ?? 'standard';
+  const base = TESSELATION_PRESETS[preset] ?? TESSELATION_PRESETS.standard;
+  return {
+    preset,
+    linearDeflectionMm: stored?.linearDeflectionMm ?? base.linearDeflectionMm,
+    angularDeflectionRad: stored?.angularDeflectionRad ?? base.angularDeflectionRad,
+  };
+}
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
@@ -320,7 +365,7 @@ export function createDefaultParts(project: ProjectFile): PartConfig[] {
       positionMm: vec3(
         -reflector.extension + reflector.length / 2,
         0,
-        -T / 2 - Math.max(reflector.airGap, 1e-5),
+        -T / 2 - Math.max(reflector.airGap, 1e-5) - 0.025,
       ),
       rotationDeg: vec3(0, 0, 0),
     },
@@ -339,37 +384,226 @@ export function createDefaultParts(project: ProjectFile): PartConfig[] {
   return parts;
 }
 
+/**
+ * WO-R2-POC-CORRECTION §3.2 — geometry of one Guard from its placement contract.
+ *
+ * `transform.positionMm` is the SOLID CENTRE of the Guard box (the same point the
+ * CAD B-Rep and the viewport mesh are built around). The optical inner surface is
+ * the B-Rep face closest to the LGP cavity, computed in `guardSurface` from the
+ * solid centre, the wall thickness and the rotation. `airGapMm` is always the
+ * distance from the LGP boundary to that inner face, so a thickness change never
+ * moves the optical boundary.
+ */
+export interface GuardLayout {
+  kind: PartKind;
+  /** Solid centre (mm). */
+  center: Vec3;
+  /** Local box size (mm). */
+  size: Vec3;
+  /** Unit normal of the inner face, pointing into the cavity. */
+  innerNormal: Vec3;
+  /** Air gap from the LGP boundary to the inner face (mm). */
+  airGapMm: number;
+}
+
+/** Local inner-face normal of a Guard kind (cavity-facing, before rotation). */
+export const GUARD_INNER_NORMAL: Record<string, Vec3> = {
+  'guard-upper': vec3(0, 0, -1),
+  'guard-lower': vec3(0, 0, 1),
+  'guard-rear': vec3(1, 0, 0),
+  'guard-end': vec3(-1, 0, 0),
+  'guard-left': vec3(0, 1, 0),
+  'guard-right': vec3(0, -1, 0),
+};
+
+/** Thickness axis of a Guard kind (index 0 = X, 1 = Y, 2 = Z). */
+const GUARD_THICKNESS_AXIS: Record<string, 0 | 1 | 2> = {
+  'guard-upper': 2,
+  'guard-lower': 2,
+  'guard-rear': 0,
+  'guard-end': 0,
+  'guard-left': 1,
+  'guard-right': 1,
+};
+
+/** Wall thickness of a Guard along its inner-face normal (mm). */
+export function guardWallThickness(part: PartConfig): number {
+  const axis = GUARD_THICKNESS_AXIS[part.kind] ?? 2;
+  const size = part.native?.sizeMm;
+  const fallback = GUARD_DEFAULTS.thicknessMm;
+  if (!size) return fallback;
+  return axis === 0 ? size.x : axis === 1 ? size.y : size.z;
+}
+
+/**
+ * Default layout of a Guard in the R1 baseline: full-length housing around the
+ * LGP with the documented air gap. Presets override the coverage extents.
+ */
+export function guardLayout(project: ProjectFile, kind: PartKind): GuardLayout {
+  const { length: L, width: W, thickness: T } = project.geometry.lgp;
+  const gap = GUARD_DEFAULTS.gapMm;
+  const wall = GUARD_DEFAULTS.thicknessMm;
+  const ledPlane = ledPlaneX(project);
+  switch (kind) {
+    case 'guard-upper':
+      return {
+        kind,
+        center: vec3(L / 2, 0, T / 2 + gap + wall / 2),
+        size: vec3(L, W, wall),
+        innerNormal: GUARD_INNER_NORMAL[kind],
+        airGapMm: gap,
+      };
+    case 'guard-lower':
+      return {
+        kind,
+        center: vec3(L / 2, 0, -T / 2 - gap - wall / 2),
+        size: vec3(L, W, wall),
+        innerNormal: GUARD_INNER_NORMAL[kind],
+        airGapMm: gap,
+      };
+    case 'guard-rear':
+      return {
+        kind,
+        center: vec3(ledPlane - gap - wall / 2, 0, 0),
+        size: vec3(wall, W, T),
+        innerNormal: GUARD_INNER_NORMAL[kind],
+        airGapMm: gap,
+      };
+    case 'guard-end':
+      return {
+        kind,
+        center: vec3(L + gap + wall / 2, 0, 0),
+        size: vec3(wall, W, T),
+        innerNormal: GUARD_INNER_NORMAL[kind],
+        airGapMm: gap,
+      };
+    case 'guard-left':
+      return {
+        kind,
+        center: vec3(L / 2, -(W / 2 + gap + wall / 2), 0),
+        size: vec3(L, wall, T),
+        innerNormal: GUARD_INNER_NORMAL[kind],
+        airGapMm: gap,
+      };
+    case 'guard-right':
+      return {
+        kind,
+        center: vec3(L / 2, W / 2 + gap + wall / 2, 0),
+        size: vec3(L, wall, T),
+        innerNormal: GUARD_INNER_NORMAL[kind],
+        airGapMm: gap,
+      };
+    default:
+      return {
+        kind,
+        center: vec3(L / 2, 0, 0),
+        size: vec3(wall, wall, wall),
+        innerNormal: vec3(0, 0, -1),
+        airGapMm: gap,
+      };
+  }
+}
+
 /** The six Guard Parts in cavity-local placement, created disabled (§CP2). */
 export function createGuardParts(project: ProjectFile): PartConfig[] {
-  const { length: L, width: W, thickness: T } = project.geometry.lgp;
-  const { gapMm: gap, thicknessMm: wall, reflectance, diffuseRatio } = GUARD_DEFAULTS;
-  const base = (kind: PartKind, name: string, position: Vec3, size: Vec3): PartConfig => ({
-    id: `part-${kind}`,
-    name,
-    kind,
-    geometrySource: 'native',
-    native: { primitive: 'box', sizeMm: size, surface: 'planar' },
-    transform: { positionMm: position, rotationDeg: vec3(0, 0, 0) },
-    geometryRevision: 1,
-    material: 'housing-diffuse-white',
-    opticalRole: 'guard',
-    opticalProperties: { reflectance, diffuseRatio, absorptance: 1 - reflectance },
-    enabled: false,
-    visible: true,
+  const { reflectance, diffuseRatio } = GUARD_DEFAULTS;
+  return GUARD_KINDS.map((kind) => {
+    const layout = guardLayout(project, kind);
+    return {
+      id: `part-${kind}`,
+      name: PART_LABEL[kind],
+      kind,
+      geometrySource: 'native' as const,
+      native: { primitive: 'box' as const, sizeMm: { ...layout.size }, surface: 'planar' as const },
+      transform: { positionMm: { ...layout.center }, rotationDeg: vec3(0, 0, 0) },
+      geometryRevision: 1,
+      material: 'housing-diffuse-white',
+      opticalRole: 'guard' as const,
+      opticalProperties: { reflectance, diffuseRatio, absorptance: 1 - reflectance },
+      airGapMm: layout.airGapMm,
+      autoFollow: false,
+      enabled: false,
+      visible: true,
+    };
   });
-  return [
-    base('guard-upper', 'Upper Guard', vec3(L / 2, 0, T / 2 + gap), vec3(L, W, wall)),
-    base('guard-lower', 'Lower Guard', vec3(L / 2, 0, -T / 2 - Math.max(gap, 0.4)), vec3(L, W, wall)),
-    base(
-      'guard-rear',
-      'Rear Guard',
-      vec3(ledPlaneX(project) - gap, 0, 0),
-      vec3(wall, W, T),
-    ),
-    base('guard-end', 'End Guard', vec3(L + gap, 0, 0), vec3(wall, W, T)),
-    base('guard-left', 'Left Guard', vec3(L / 2, -(W / 2 + gap), 0), vec3(L, wall, T)),
-    base('guard-right', 'Right Guard', vec3(L / 2, W / 2 + gap, 0), vec3(L, wall, T)),
-  ];
+}
+
+/**
+ * Re-derive a Guard's solid centre when the LGP extents, its wall thickness or
+ * its air gap change, keeping its coverage and orientation.
+ *
+ * The optical inner face is what stays attached to the cavity: the solid centre
+ * moves so that `innerFace = LGP boundary + airGap` for the current thickness.
+ */
+export function placeGuard(project: ProjectFile, part: PartConfig): void {
+  if (!isGuardKind(part.kind) || !part.native) return;
+  const { width: W, thickness: T } = project.geometry.lgp;
+  const size = part.native.sizeMm;
+  const wall = guardWallThickness(part);
+  const gap = Math.max(0, part.airGapMm ?? GUARD_DEFAULTS.gapMm);
+  const ledPlane = ledPlaneX(project);
+  const normal = GUARD_INNER_NORMAL[part.kind] ?? vec3(0, 0, -1);
+  const half = wall / 2;
+  // ---- coverage along the span the Guard wraps --------------------------
+  // xMin/xMax of the wrapped span, used for the Guards that run along X.
+  const lgpXMin = 0;
+  const lgpXMax = lgpExitX(project);
+  const cavityXMin = Math.min(ledPlane - gap, lgpXMin);
+  const spanFor = (): { xMin: number; xMax: number } => {
+    if (part.autoFollow) {
+      switch (part.kind) {
+        case 'guard-upper':
+          return { xMin: cavityXMin, xMax: Math.max(cavityXMin + 0.1, project.shading.length) };
+        default:
+          return { xMin: cavityXMin, xMax: lgpXMax };
+      }
+    }
+    return {
+      xMin: part.transform.positionMm.x - size.x / 2,
+      xMax: part.transform.positionMm.x + size.x / 2,
+    };
+  };
+  const span = spanFor();
+  const spanCentreX = (span.xMin + span.xMax) / 2;
+  size.x = Math.max(0.1, span.xMax - span.xMin);
+
+  // ---- inner-face origin on the cavity boundary --------------------------
+  let innerOrigin: Vec3;
+  switch (part.kind) {
+    case 'guard-upper':
+      innerOrigin = vec3(spanCentreX, 0, T / 2 + gap);
+      break;
+    case 'guard-lower':
+      innerOrigin = vec3(spanCentreX, 0, -T / 2 - gap);
+      break;
+    case 'guard-rear':
+      innerOrigin = vec3(ledPlane - gap, 0, 0);
+      break;
+    case 'guard-end':
+      innerOrigin = vec3(lgpXMax + gap, 0, 0);
+      break;
+    case 'guard-left':
+      innerOrigin = vec3(spanCentreX, -(W / 2 + gap), 0);
+      break;
+    case 'guard-right':
+      innerOrigin = vec3(spanCentreX, W / 2 + gap, 0);
+      break;
+    default:
+      return;
+  }
+  // Solid centre = inner face + half thickness opposite the inner normal.
+  part.transform.positionMm = vec3(
+    innerOrigin.x - normal.x * half,
+    innerOrigin.y - normal.y * half,
+    innerOrigin.z - normal.z * half,
+  );
+}
+
+/** Exit end of the LGP Part (mm) — the B-Rep extent, not a UI constant. */
+export function lgpExitX(project: ProjectFile): number {
+  const lgp = lgpPart(project);
+  if (!lgp?.native) return project.geometry.lgp.length;
+  return lgp.transform.positionMm.x + lgp.native.sizeMm.x / 2;
 }
 
 export const partById = (project: ProjectFile, id: string): PartConfig | undefined =>
@@ -484,22 +718,32 @@ export function reconcileParts(project: ProjectFile, before?: ProjectFile): Reco
         lgp.native.sizeMm = vec3(g.length, g.width, g.thickness);
         lgp.transform.positionMm = vec3(g.length / 2, lgp.transform.positionMm.y, 0);
         bumpGeometry(lgp);
-        // Guards follow the new LGP extents (their own revision changes too).
+        // Guards follow the new LGP extents through their placement contract:
+        // the air gap is kept, the wall thickness is kept, and a Guard whose
+        // length is linked to the shading length follows it (§3.2, §4.3).
+        const newL = g.length;
+        const prevL = before?.geometry.lgp.length ?? newL;
         for (const part of guardParts(project)) {
-          const next = createGuardParts(project).find((p) => p.id === part.id);
-          if (next && next.native && part.native) {
-            const same =
-              next.transform.positionMm.x === part.transform.positionMm.x &&
-              next.transform.positionMm.y === part.transform.positionMm.y &&
-              next.transform.positionMm.z === part.transform.positionMm.z &&
-              next.native.sizeMm.x === part.native.sizeMm.x &&
-              next.native.sizeMm.y === part.native.sizeMm.y;
-            if (!same) {
-              part.transform.positionMm = next.transform.positionMm;
-              part.native.sizeMm = next.native.sizeMm;
-              bumpGeometry(part);
-            }
+          if (!part.native) continue;
+          // A Guard that spanned the old LGP length spans the new one.
+          if (
+            (part.kind === 'guard-upper' || part.kind === 'guard-lower' || part.kind === 'guard-left' || part.kind === 'guard-right') &&
+            Math.abs(part.native.sizeMm.x - prevL) < 1e-6
+          ) {
+            part.native.sizeMm = { ...part.native.sizeMm, x: newL };
+            part.transform.positionMm = { ...part.transform.positionMm, x: newL / 2 };
           }
+          const previousState = {
+            position: { ...part.transform.positionMm },
+            size: { ...part.native.sizeMm },
+          };
+          placeGuard(project, part);
+          const moved =
+            previousState.position.x !== part.transform.positionMm.x ||
+            previousState.position.y !== part.transform.positionMm.y ||
+            previousState.position.z !== part.transform.positionMm.z ||
+            previousState.size.x !== part.native.sizeMm.x;
+          if (moved) bumpGeometry(part);
         }
         legacyToParts.push('geometry.lgp → part-lgp');
       }
@@ -559,7 +803,7 @@ export function reconcileParts(project: ProjectFile, before?: ProjectFile): Reco
       reflectorPart.transform.positionMm = vec3(
         -reflector.extension + reflector.length / 2,
         reflectorPart.transform.positionMm.y,
-        -g.thickness / 2 - Math.max(reflector.airGap, 1e-5),
+        -g.thickness / 2 - Math.max(reflector.airGap, 1e-5) - reflectorPart.native.sizeMm.z / 2,
       );
       bumpGeometry(reflectorPart);
       legacyToParts.push('reflectors[0] → part-reflector');
@@ -619,6 +863,17 @@ export function reconcileParts(project: ProjectFile, before?: ProjectFile): Reco
     if (props.reflectance != null) reflector.reflectance = props.reflectance;
     if (props.diffuseRatio != null) reflector.specularRatio = 1 - props.diffuseRatio;
     reflector.enabled = reflectorPart.enabled;
+    // The reflector solid sits on the Air Gap below the LGP bottom face; the
+    // optical plane is its top face (§3.2), derived from the same placement.
+    const expectedZ = -g.thickness / 2 - Math.max(reflector.airGap, 1e-5) - size.z / 2;
+    if (Math.abs(reflectorPart.transform.positionMm.z - expectedZ) > 1e-9) {
+      reflectorPart.transform.positionMm = vec3(
+        reflectorPart.transform.positionMm.x,
+        reflectorPart.transform.positionMm.y,
+        expectedZ,
+      );
+      bumpGeometry(reflectorPart);
+    }
   }
 
   return { legacyToParts, partsToLegacy, created };
@@ -901,6 +1156,89 @@ const rotPoint = (p: Vec3, rotationDeg: Vec3): Vec3 => {
   return vec3(x, y, z);
 };
 
+/** Rotate a direction (unit) by the Part rotation, keeping it unit-length. */
+export function rotUnit(v: Vec3, rotationDeg: Vec3): Vec3 {
+  const r = rotPoint(v, rotationDeg);
+  const len = Math.hypot(r.x, r.y, r.z) || 1;
+  return vec3(r.x / len, r.y / len, r.z / len);
+}
+
+/**
+ * World-space faces of a native Part's B-Rep box.
+ *
+ * This is the single description the renderer mesh, the STEP export body and the
+ * optical intersection geometry are all derived from: local box faces + the Part
+ * transform, with the rotation applied to the face normal and both in-plane axes.
+ */
+export type PartFaceName = 'x-' | 'x+' | 'y-' | 'y+' | 'z-' | 'z+';
+
+export interface PartFace {
+  name: PartFaceName;
+  partId: string;
+  revision: number;
+  /** Face centre in world space (mm). */
+  origin: Vec3;
+  /** Outward unit normal in world space. */
+  normal: Vec3;
+  uAxis: Vec3;
+  vAxis: Vec3;
+  uMin: number;
+  uMax: number;
+  vMin: number;
+  vMax: number;
+  /** World-space area (mm²). */
+  areaMm2: number;
+}
+
+const LOCAL_FACES: Array<{ name: PartFaceName; normal: Vec3; uAxis: Vec3; vAxis: Vec3 }> = [
+  { name: 'x-', normal: vec3(-1, 0, 0), uAxis: vec3(0, 1, 0), vAxis: vec3(0, 0, 1) },
+  { name: 'x+', normal: vec3(1, 0, 0), uAxis: vec3(0, 1, 0), vAxis: vec3(0, 0, 1) },
+  { name: 'y-', normal: vec3(0, -1, 0), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 0, 1) },
+  { name: 'y+', normal: vec3(0, 1, 0), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 0, 1) },
+  { name: 'z-', normal: vec3(0, 0, -1), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 1, 0) },
+  { name: 'z+', normal: vec3(0, 0, 1), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 1, 0) },
+];
+
+/** World-space B-Rep faces of a native Part. */
+export function partFaces(part: PartConfig): PartFace[] {
+  const size = part.native?.sizeMm;
+  if (!size) return [];
+  const half = vec3(size.x / 2, size.y / 2, size.z / 2);
+  const rot = part.transform.rotationDeg;
+  const solid = part.transform.positionMm;
+  return LOCAL_FACES.map((face) => {
+    const normal = rotUnit(face.normal, rot);
+    const uAxis = rotUnit(face.uAxis, rot);
+    const vAxis = rotUnit(face.vAxis, rot);
+    const localCentre = vec3(
+      face.normal.x * half.x,
+      face.normal.y * half.y,
+      face.normal.z * half.z,
+    );
+    const r = rotPoint(localCentre, rot);
+    const origin = vec3(solid.x + r.x, solid.y + r.y, solid.z + r.z);
+    // The in-plane half extents follow the two axes that are not the normal.
+    const uExtent =
+      Math.abs(face.normal.x) > 0.5 ? half.y : half.x;
+    const vExtent =
+      Math.abs(face.normal.x) > 0.5 || Math.abs(face.normal.y) > 0.5 ? half.z : half.y;
+    return {
+      name: face.name,
+      partId: part.id,
+      revision: part.geometryRevision,
+      origin,
+      normal,
+      uAxis,
+      vAxis,
+      uMin: -uExtent,
+      uMax: uExtent,
+      vMin: -vExtent,
+      vMax: vExtent,
+      areaMm2: 4 * uExtent * vExtent,
+    };
+  });
+}
+
 /** Local box corners (centre at origin). */
 function boxCorners(size: Vec3): Vec3[] {
   const hx = size.x / 2;
@@ -967,31 +1305,23 @@ export function partIntersection(part: PartConfig): PartIntersection {
     return { revision: part.geometryRevision, surfaces: [] };
   }
   const size = part.native?.sizeMm ?? vec3(1, 1, 1);
-  const hx = size.x / 2;
-  const hy = size.y / 2;
-  const hz = size.z / 2;
-  const c = part.transform.positionMm;
-  const faces: Array<{ id: string; normal: Vec3; origin: Vec3; uAxis: Vec3; vAxis: Vec3; uMax: number; vMax: number }> = [
-    { id: 'x-', normal: vec3(-1, 0, 0), origin: vec3(c.x - hx, c.y, c.z), uAxis: vec3(0, 1, 0), vAxis: vec3(0, 0, 1), uMax: hy, vMax: hz },
-    { id: 'x+', normal: vec3(1, 0, 0), origin: vec3(c.x + hx, c.y, c.z), uAxis: vec3(0, 1, 0), vAxis: vec3(0, 0, 1), uMax: hy, vMax: hz },
-    { id: 'y-', normal: vec3(0, -1, 0), origin: vec3(c.x, c.y - hy, c.z), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 0, 1), uMax: hx, vMax: hz },
-    { id: 'y+', normal: vec3(0, 1, 0), origin: vec3(c.x, c.y + hy, c.z), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 0, 1), uMax: hx, vMax: hz },
-    { id: 'z-', normal: vec3(0, 0, -1), origin: vec3(c.x, c.y, c.z - hz), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 1, 0), uMax: hx, vMax: hy },
-    { id: 'z+', normal: vec3(0, 0, 1), origin: vec3(c.x, c.y, c.z + hz), uAxis: vec3(1, 0, 0), vAxis: vec3(0, 1, 0), uMax: hx, vMax: hy },
-  ];
+  void size;
+  // The intersection planes are the world-space B-Rep faces: same position,
+  // normal and extents as the rendered mesh and the STEP export body (§3.1).
+  const faces = partFaces(part);
   return {
     revision: part.geometryRevision,
     surfaces: faces.map((f) => ({
       partId: part.id,
-      id: `${part.id}:${f.id}`,
-      kind: 'plane',
+      id: `${part.id}:${f.name}`,
+      kind: 'plane' as const,
       origin: f.origin,
       normal: f.normal,
       uAxis: f.uAxis,
       vAxis: f.vAxis,
-      uMin: -f.uMax,
+      uMin: f.uMin,
       uMax: f.uMax,
-      vMin: -f.vMax,
+      vMin: f.vMin,
       vMax: f.vMax,
     })),
   };
@@ -1067,9 +1397,11 @@ export class PartGeometryStore {
 }
 
 /**
- * Guard optical surface of a Guard Part, expressed in the LGP cavity frame.
- * `transform.positionMm` is the inner-face centre; the outward normal points
- * into the cavity.
+ * Optical inner surface of a Guard Part, derived from its B-Rep box.
+ *
+ * `transform.positionMm` is the SOLID CENTRE. The inner face sits half a wall
+ * thickness away from it along the cavity-facing normal, with the Part rotation
+ * applied — so a rotated Guard carries a rotated optical surface (§3.1).
  */
 export function guardSurface(part: PartConfig): {
   normal: Vec3;
@@ -1083,11 +1415,22 @@ export function guardSurface(part: PartConfig): {
 } | null {
   const size = part.native?.sizeMm;
   if (!size) return null;
-  const c = part.transform.positionMm;
+  const rot = part.transform.rotationDeg;
+  const wall = guardWallThickness(part);
+  const local = GUARD_INNER_NORMAL[part.kind];
+  if (!local) return null;
+  const normal = rotUnit(local, rot);
+  const solid = part.transform.positionMm;
+  // Inner face = solid centre + inner normal × half thickness.
+  const c = vec3(
+    solid.x + normal.x * (wall / 2),
+    solid.y + normal.y * (wall / 2),
+    solid.z + normal.z * (wall / 2),
+  );
   switch (part.kind) {
     case 'guard-upper':
       return {
-        normal: vec3(0, 0, -1),
+        normal,
         origin: vec3(c.x, c.y, c.z),
         uAxis: vec3(1, 0, 0),
         vAxis: vec3(0, 1, 0),
@@ -1098,7 +1441,7 @@ export function guardSurface(part: PartConfig): {
       };
     case 'guard-lower':
       return {
-        normal: vec3(0, 0, 1),
+        normal,
         origin: vec3(c.x, c.y, c.z),
         uAxis: vec3(1, 0, 0),
         vAxis: vec3(0, 1, 0),
@@ -1109,7 +1452,7 @@ export function guardSurface(part: PartConfig): {
       };
     case 'guard-rear':
       return {
-        normal: vec3(1, 0, 0),
+        normal,
         origin: vec3(c.x, c.y, c.z),
         uAxis: vec3(0, 1, 0),
         vAxis: vec3(0, 0, 1),
@@ -1120,7 +1463,7 @@ export function guardSurface(part: PartConfig): {
       };
     case 'guard-end':
       return {
-        normal: vec3(-1, 0, 0),
+        normal,
         origin: vec3(c.x, c.y, c.z),
         uAxis: vec3(0, 1, 0),
         vAxis: vec3(0, 0, 1),
@@ -1131,7 +1474,7 @@ export function guardSurface(part: PartConfig): {
       };
     case 'guard-left':
       return {
-        normal: vec3(0, 1, 0),
+        normal,
         origin: vec3(c.x, c.y, c.z),
         uAxis: vec3(1, 0, 0),
         vAxis: vec3(0, 0, 1),
@@ -1142,7 +1485,7 @@ export function guardSurface(part: PartConfig): {
       };
     case 'guard-right':
       return {
-        normal: vec3(0, -1, 0),
+        normal,
         origin: vec3(c.x, c.y, c.z),
         uAxis: vec3(1, 0, 0),
         vAxis: vec3(0, 0, 1),

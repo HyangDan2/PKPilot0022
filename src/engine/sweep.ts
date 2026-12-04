@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — Parameter Sweep (WO-06).
+ * GEISLI Engine v2.0 — Parameter Sweep (WO-06).
  *
  * Angular sweep
  *   theta / phi  : individual-ray beam direction. Each case traces a fan of

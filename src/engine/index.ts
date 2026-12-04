@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — public API.
+ * GEISLI Engine v2.0 — public API.
  * Powered by HD2Lab. Where Light Finds Its Path.
  */
 export * from './types';

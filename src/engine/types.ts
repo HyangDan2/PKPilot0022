@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — core type definitions.
+ * GEISLI Engine v2.0 — core type definitions.
  *
  * This module is pure TypeScript: it must never import React, Three.js or any
  * browser-only API. Everything here runs unchanged in a Web Worker, in Node
@@ -182,6 +182,14 @@ export interface EnergyReport {
   coupledReflectorPower: number;
   /** Power reflected by the reflector at least once (W, not an energy bucket). */
   reflectorPower: number;
+  /**
+   * WO-R2-POC-CORRECTION §4.5 — Optical Accounting of a Guarded cavity.
+   * These are separated values, not new sinks: Guided is the power that left the
+   * LGP through the top face into the out-coupling side, Final Escape the total
+   * power that left the assembly, Residual the untracked remainder.
+   */
+  optical?: OpticalAccounting;
+  /** Power reflected by the reflector at least once (W, not an energy bucket). */
   /** CP2 — Optical Guard bookkeeping (W). Incident is a diagnostic; the */
   /** absorbed share is already inside `absorbed` and the reflected share is not */
   /** an energy bucket (it is still being traced). */
@@ -198,6 +206,23 @@ export interface EnergyReport {
   balanceError: number;
   /** balanceError / initial. */
   relativeError: number;
+}
+
+export interface OpticalAccounting {
+  /** Power incident on Guard surfaces (W). */
+  guardIncident: number;
+  /** Power reflected by Guard surfaces (W). */
+  guardReflected: number;
+  /** Power absorbed by Guard surfaces (W). */
+  guardAbsorbed: number;
+  /** Power that re-entered the LGP after leaving it (W). */
+  reEntry: number;
+  /** Power that left the LGP through its top face into the out-coupling side (W). */
+  guided: number;
+  /** Total power that finally escaped the assembly (W). */
+  finalEscape: number;
+  /** Power not resolved by the solver (W). */
+  residual: number;
 }
 
 export interface RayCountSummary {
@@ -223,6 +248,25 @@ export interface TraceResult {
   detection: import('./detector').DetectionResult;
   /** CP3 — segments for cache-based detector re-measurement (subsampled). */
   measurement: MeasureSegmentCache;
+  /**
+   * WO-R2-POC-CORRECTION §5.2 — solver counters of this run (deterministic or
+   * fast), used by the profiling report and the status bar.
+   */
+  profile?: TraceProfile;
+}
+
+export interface TraceProfile {
+  solver: 'deterministic' | 'fast';
+  intersectionCalls: number;
+  fresnelEvaluations: number;
+  branchSplits: number;
+  guardHits: number;
+  reflectorHits: number;
+  bounces: number;
+  maxBouncesSeen: number;
+  rrKilled: number;
+  rrSurvived: number;
+  rrKilledPower: number;
 }
 
 /**

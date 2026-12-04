@@ -152,11 +152,17 @@ export class PartBrepCache {
     this.entries.clear();
   }
 
-  /** Tessellate one cached Part and return world-space triangles. */
-  mesh(oc: OcctApi, partId: string, linearDeflection = 0.2): PartMeshData | null {
+  /**
+   * Tessellate one cached Part and return world-space triangles.
+   *
+   * WO-R2-POC-CORRECTION §8 — the deflection is the user's Tessellation Quality
+   * (Fast 0.2 / Standard 0.05 / Fine 0.01 mm), applied identically to the render
+   * mesh and (through the same Part revision) to the optical mesh.
+   */
+  mesh(oc: OcctApi, partId: string, linearDeflection = 0.05, angularDeflection = 0.3): PartMeshData | null {
     const entry = this.entries.get(partId);
     if (!entry) return null;
-    const mesher = new oc.BRepMesh_IncrementalMesh(entry.shape, linearDeflection, false, 0.3, false);
+    const mesher = new oc.BRepMesh_IncrementalMesh(entry.shape, linearDeflection, false, angularDeflection, false);
     mesher.Perform(new oc.Message_ProgressRange());
     mesher.delete();
 
