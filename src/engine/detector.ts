@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — non-invasive virtual detectors (WO-04).
+ * GEISLI Engine v2.0 — non-invasive virtual detectors (WO-04).
  *
  * Detectors are pure observation planes: they never take part in the
  * intersection solver and never remove power from a ray. A crossing is booked

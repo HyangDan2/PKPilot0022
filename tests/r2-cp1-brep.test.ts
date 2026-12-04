@@ -85,9 +85,12 @@ describe('CP1 — native Part B-Rep cache', () => {
     const info = cache.get('part-guard-upper')!;
     expect(info.solids).toBe(1);
     expect(info.faces).toBe(6);
-    // Inner face at Z = T/2 + 0.3 = 1.05; the box is 0.5 mm thick.
-    expect(info.bbox.min[2]).toBeCloseTo(0.8, 6);
-    expect(info.bbox.max[2]).toBeCloseTo(1.3, 6);
+    // WO-R2-POC-CORRECTION §3.2: transform.positionMm is the SOLID CENTRE and the
+    // optical inner face is T/2 + air gap = 0.75 + 0.1 = 0.85 mm; the box is
+    // 0.5 mm thick, so it spans 0.85 … 1.35 mm — the rendered body touches the
+    // optical plane instead of straddling it.
+    expect(info.bbox.min[2]).toBeCloseTo(0.85, 6);
+    expect(info.bbox.max[2]).toBeCloseTo(1.35, 6);
     expect(info.bbox.max[0]).toBeCloseTo(30, 6);
   });
 });

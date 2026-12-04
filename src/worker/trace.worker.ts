@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 /**
- * GEISLI Engine v1.0 — Web Worker host.
+ * GEISLI Engine v2.0 — Web Worker host.
  *
  * All large numerical work happens here; the main thread only renders. The
  * worker traces large jobs in chunks so it can report progress and honour a
@@ -112,6 +112,8 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     guardIncident: 0,
     guardAbsorbed: 0,
     guardReflected: 0,
+    opticalGuided: 0,
+    opticalResidual: 0,
     topLeakage: 0,
     bottomLeakage: 0,
     sideLeakage: 0,
@@ -134,6 +136,8 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.guardIncident += p.energy.guard?.incident ?? 0;
     acc.guardAbsorbed += p.energy.guard?.absorbed ?? 0;
     acc.guardReflected += p.energy.guard?.reflected ?? 0;
+    acc.opticalGuided += p.energy.optical?.guided ?? 0;
+    acc.opticalResidual += p.energy.optical?.residual ?? 0;
     acc.topLeakage += p.energy.topLeakage;
     acc.bottomLeakage += p.energy.bottomLeakage;
     acc.sideLeakage += p.energy.sideLeakage;
@@ -152,10 +156,21 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     guardIncident,
     guardAbsorbed,
     guardReflected,
+    opticalGuided,
+    opticalResidual,
     ...rest
   } = acc;
   return {
     ...rest,
+    optical: {
+      guardIncident,
+      guardReflected,
+      guardAbsorbed,
+      reEntry: entranceReEntry,
+      guided: opticalGuided,
+      finalEscape: rest.topLeakage + rest.bottomLeakage + rest.sideLeakage,
+      residual: opticalResidual,
+    },
     entrance: {
       incident: entranceIncident,
       reflected: entranceReflected,

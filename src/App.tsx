@@ -10,6 +10,8 @@ import { computeKpi } from './engine/analysis';
 import { activeLed, cloneProject, createDefaultProject } from './engine/project';
 import { createPart, reconcileParts, setPartFlags } from './engine/parts';
 import { CadExchangeSession } from './engine/cad/cadWorkerClient';
+import { tessellationQuality } from './engine/parts';
+import { applyBluPreset, createDemoProject } from './engine/presets';
 import type { ImportedMeshData } from './engine/cad/imported';
 import { applyStepImport, summarizeApply } from './engine/cad/importFlow';
 import { readProjectArchive, summarizeArchive, writeProjectArchive } from './state/projectZip';
@@ -59,6 +61,50 @@ const WS_KEY = 'luminea.workspace';
 const LEFT_W_KEY = 'luminea.left-width';
 const DRAWER_W_KEY = 'luminea.drawer-width';
 
+
+/** Triangle soup (+ flat normals) of a CAD Kernel tessellation. */
+function partMeshToImportedData(
+  part: { id: string; geometryRevision: number },
+  mesh: { positions: number[]; indices: number[] },
+): ImportedMeshData | null {
+  if (!mesh.positions.length || !mesh.indices.length) return null;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const a = mesh.indices[i] * 3;
+    const b = mesh.indices[i + 1] * 3;
+    const c = mesh.indices[i + 2] * 3;
+    const ax = mesh.positions[a];
+    const ay = mesh.positions[a + 1];
+    const az = mesh.positions[a + 2];
+    const bx = mesh.positions[b];
+    const by = mesh.positions[b + 1];
+    const bz = mesh.positions[b + 2];
+    const cx = mesh.positions[c];
+    const cy = mesh.positions[c + 1];
+    const cz = mesh.positions[c + 2];
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    let nx = e1y * e2z - e1z * e2y;
+    let ny = e1z * e2x - e1x * e2z;
+    let nz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  }
+  return {
+    partId: part.id,
+    revision: part.geometryRevision,
+    positions,
+    normals,
+    faceIds: [],
+    faceInfo: [],
+    sourceHash: 'native-brep',
+    bodyId: `native:${part.id}`,
+  };
+}
+
 const download = (filename: string, content: BlobPart, type: string): void => {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
@@ -71,13 +117,24 @@ const download = (filename: string, content: BlobPart, type: string): void => {
 
 export default function App() {
   const [project, setProject] = useState<ProjectFile>(() => {
-    const initial = loadAutosave()?.project ?? createDefaultProject();
+    const initial = loadAutosave()?.project ?? createDemoProject();
     // CP1 — the Part model and the legacy sections are reconciled once on load.
     reconcileParts(initial);
     return initial;
   });
-  // CP3 — Interactive Detector drag preview (cache re-measurement, no re-trace).
-  const [detectorPreview, setDetectorPreview] = useState<{ detectorId: string; position: number } | null>(null);
+  // CP3/CP4 — Interactive Detector drag preview (cache re-measurement, no re-trace).
+  const [detectorPreview, setDetectorPreview] = useState<{
+    detectorId: string;
+    position: number;
+    /** true = every ray is in the cache (exact re-measurement), false = subsample. */
+    exact: boolean;
+  } | null>(null);
+  // CP4 §6.2 — after a Drag the exact result refreshes without pressing Run.
+  const [autoUpdate, setAutoUpdate] = useState<boolean>(() => {
+    const stored = localStorage.getItem('luminea.detector-auto-update');
+    return stored == null ? true : stored === '1';
+  });
+  const previewClock = useRef(0);
   const [revision, setRevision] = useState(0);
   const [theme, setTheme] = useState<ThemeName>(() => {
     const stored = localStorage.getItem(THEME_KEY);
@@ -113,6 +170,9 @@ export default function App() {
   // last STEP report (shown in the drawer / status bar).
   const cadRef = useRef<CadExchangeSession | null>(null);
   const meshCache = useRef(new Map<string, ImportedMeshData>());
+  /** CP1 §2.3 — CAD Kernel tessellation of the native Parts (render mesh). */
+  const nativeMeshCache = useRef(new Map<string, ImportedMeshData>());
+  const [nativeMeshTick, setNativeMeshTick] = useState(0);
   const [cadTick, setCadTick] = useState(0);
   const [cadBusy, setCadBusy] = useState(false);
   const [stepReport, setStepReport] = useState<string[]>([]);
@@ -154,6 +214,10 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(DRAWER_W_KEY, String(drawerWidth));
   }, [drawerWidth]);
+
+  useEffect(() => {
+    localStorage.setItem('luminea.detector-auto-update', autoUpdate ? '1' : '0');
+  }, [autoUpdate]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => saveAutosave(project), 700);
@@ -262,6 +326,68 @@ export default function App() {
     if (fetched > 0) setCadTick((t) => t + 1);
     return out;
   }, [cadSession]);
+
+  /**
+   * CP1 §2.3 — every physical Part is rendered from its CAD Kernel tessellation.
+   * The B-Rep is built (or reused) per Part Revision and tessellated with the
+   * project's Tessellation Quality; a material-only change never re-tessellates.
+   */
+  const fetchNativeMeshes = useCallback(async (target: ProjectFile): Promise<number> => {
+    const quality = tessellationQuality(target);
+    const parts = target.parts.filter(
+      (part) =>
+        part.geometrySource === 'native' &&
+        part.native &&
+        part.visible &&
+        part.kind !== 'led-array' &&
+        part.kind !== 'imported',
+    );
+    if (parts.length === 0) return 0;
+    const session = cadSession();
+    try {
+      await session.sync(target);
+      let added = 0;
+      for (const part of parts) {
+        const key = `${part.id}:${part.geometryRevision}:${quality.preset}:${quality.linearDeflectionMm}`;
+        if (nativeMeshCache.current.has(key)) continue;
+        const mesh = await session.mesh(part.id, quality);
+        const data = partMeshToImportedData(part, mesh);
+        if (data) {
+          nativeMeshCache.current.set(key, data);
+          added += 1;
+        }
+      }
+      if (added > 0) setNativeMeshTick((t) => t + 1);
+      return added;
+    } catch (err) {
+      setStepReport((prev) => [
+        ...prev.filter((line) => !line.startsWith('CAD Kernel 메시')),
+        `CAD Kernel 메시 생성 실패: ${(err as Error).message} — Viewport는 B-Rep 해석적 대체 형상으로 표시됩니다.`,
+      ]);
+      return 0;
+    }
+  }, [cadSession]);
+
+  // Tessellate the native assembly shortly after load / a geometry change.
+  useEffect(() => {
+    if (workspace !== 'design' && workspace !== 'trace') return;
+    const handle = window.setTimeout(() => {
+      void fetchNativeMeshes(project);
+    }, 900);
+    return () => window.clearTimeout(handle);
+  }, [project, revision, workspace, fetchNativeMeshes]);
+
+  const nativeMeshSnapshot = useMemo(() => {
+    const quality = tessellationQuality(project);
+    const out: Record<string, ImportedMeshData | undefined> = {};
+    for (const part of project.parts) {
+      out[part.id] = nativeMeshCache.current.get(
+        `${part.id}:${part.geometryRevision}:${quality.preset}:${quality.linearDeflectionMm}`,
+      );
+    }
+    return out;
+    // nativeMeshTick refreshes the snapshot when a new tessellation arrives.
+  }, [project.parts, project.tessellation, nativeMeshTick]);
 
   const applyNextProject = useCallback((next: ProjectFile, before: ProjectFile) => {
     reconcileParts(next, before);
@@ -392,15 +518,16 @@ export default function App() {
 
   // --- run orchestration ---------------------------------------------------
   const runTrace = useCallback(
-    async (target: RayMode) => {
+    async (target: RayMode, projectOverride?: ProjectFile) => {
+      const activeProject = projectOverride ?? project;
       const identity = identityFor(nextRunId());
       activeRun.current = identity;
       try {
-        const meshes = await importedMeshes(project);
+        const meshes = await importedMeshes(activeProject);
         if (target === 'distribution') {
           const job = await worker.actions.runDistribution(
-            project,
-            { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
+            activeProject,
+            { rayCount: activeProject.simulation.rayCount, seed: activeProject.simulation.randomSeed },
             identity,
             meshes,
           );
@@ -422,7 +549,7 @@ export default function App() {
                 )} ms`,
           );
         } else if (target === 'single') {
-          const job = await worker.actions.runSingle(project, single, identity, meshes);
+          const job = await worker.actions.runSingle(activeProject, single, identity, meshes);
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
             identity,
@@ -437,7 +564,7 @@ export default function App() {
             path ? `Ray #${path.id} · ${RAY_CLASSIFICATION_LABEL[path.classification]}` : '광선 없음',
           );
         } else {
-          const job = await worker.actions.runFan(project, fan, identity, meshes);
+          const job = await worker.actions.runFan(activeProject, fan, identity, meshes);
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
             identity,
@@ -591,23 +718,63 @@ export default function App() {
     [workspace, mode, project, paths, result, worker.actions, findSegmentIndex, importedMeshes],
   );
 
-  // --- CP3 interactive detector ----------------------------------------------
+  // --- CP3/CP4 interactive detector -----------------------------------------
+  /**
+   * Drag lifecycle (§6.2):
+   *   move   → cached heatmap/profile preview, throttled to ~60 ms
+   *   commit → detector position committed; the exact cache measurement replaces
+   *            the preview when the cache covers every ray, otherwise a
+   *            full-resolution Worker run starts automatically when Auto Update
+   *            is ON (latest request wins, the previous run is cancelled).
+   */
+  const cacheCoverage = (): { rays: number; total: number; ratio: number } => {
+    const m = result?.measurement;
+    if (!m || m.totalRays === 0) return { rays: 0, total: 0, ratio: 0 };
+    return { rays: m.rays, total: m.totalRays, ratio: m.rays / m.totalRays };
+  };
+
   const handleDetectorDrag = useCallback(
     (detectorId: string, position: number, commit: boolean) => {
-      setDetectorPreview({ detectorId, position });
-      if (!commit) return;
-      update((p) => {
-        const detector = p.detectors.find((d) => d.id === detectorId);
-        if (detector) {
-          detector.position = Math.round(position * 1000) / 1000;
-          detector.autoPosition = false;
-        }
-      });
-      setMessage(
-        `Detector ${detectorId} → ${position.toFixed(2)} mm · 캐시 재계측 (Heatmap/Profile 갱신, Run은 전체 해석)`,
-      );
+      const coverage = cacheCoverage();
+      if (!commit) {
+        const now = performance.now();
+        if (now - previewClock.current < 60) return;
+        previewClock.current = now;
+        setDetectorPreview({ detectorId, position, exact: coverage.ratio >= 0.999 });
+        return;
+      }
+      previewClock.current = performance.now();
+      const committed = cloneProject(project);
+      const committedDetector = committed.detectors.find((d) => d.id === detectorId);
+      if (committedDetector) {
+        committedDetector.position = Math.round(position * 1000) / 1000;
+        committedDetector.autoPosition = false;
+      }
+      reconcileParts(committed, project);
+      setProject(committed);
+      setRevision((r) => r + 1);
+      if (coverage.ratio >= 0.999 && coverage.total > 0) {
+        // Every traced ray is in the cache → the re-measurement IS exact.
+        setDetectorPreview({ detectorId, position, exact: true });
+        setMessage(
+          `Detector → ${position.toFixed(2)} mm · Exact cache 재계측 (${coverage.rays.toLocaleString()}/${coverage.total.toLocaleString()} rays)`,
+        );
+        return;
+      }
+      setDetectorPreview({ detectorId, position, exact: false });
+      if (autoUpdate) {
+        setMessage(
+          `Detector → ${position.toFixed(2)} mm · Cache ${Math.round(coverage.ratio * 100)}% (Preview) — Full-resolution 자동 재해석 시작`,
+        );
+        // Latest Request Wins: the worker cancels the superseded job.
+        void runTrace('distribution', committed);
+      } else {
+        setMessage(
+          `Detector → ${position.toFixed(2)} mm · Preview (cache ${Math.round(coverage.ratio * 100)}%) — Auto Update OFF, Run으로 전체 해석`,
+        );
+      }
     },
-    [update],
+    [project, autoUpdate, result, runTrace],
   );
 
   // --- exports -------------------------------------------------------------
@@ -851,7 +1018,25 @@ export default function App() {
                 }}
                 onTogglePart={(partId, enabled) => {
                   update((p) => setPartFlags(p, partId, { enabled }));
-                  setMessage(`Part ${partId} ${enabled ? 'ON' : 'OFF'} — 재해석이 필요합니다.`);
+                  setMessage(`Part ${partId} Optical ${enabled ? 'ON' : 'OFF'} — 재해석이 필요합니다.`);
+                }}
+                onToggleVisibility={(partId, visible) => {
+                  update((p) => setPartFlags(p, partId, { visible }));
+                  setMessage(`Part ${partId} Viewport ${visible ? '표시' : '숨김'} (광학 계산과 독립)`);
+                }}
+                onApplyPreset={(id) => {
+                  const before = project;
+                  const next = cloneProject(project);
+                  const report = applyBluPreset(next, id);
+                  reconcileParts(next, before);
+                  setProject(next);
+                  setRevision((r) => r + 1);
+                  setSweepConfigState(defaultSweepConfig(next));
+                  setTraceRecord(null);
+                  setDetectorPreview(null);
+                  setMessage(
+                    `BLU 구조 프리셋: ${report.preset.name}${report.warnings.length ? ` · 경고 ${report.warnings.length}` : ''}`,
+                  );
                 }}
               />
             ) : (
@@ -902,9 +1087,12 @@ export default function App() {
               onPick={(pick) => void handlePick(pick)}
               onInstance={(instance) => {
                 workbenchRef.current = instance;
+                // UAT harness hook (real mouse Drag on a detector plane, UAT-05).
+                (window as unknown as { __lumineaWorkbench?: Workbench | null }).__lumineaWorkbench = instance;
               }}
               onDetectorDrag={handleDetectorDrag}
               importedMeshes={importedMeshSnapshot}
+              nativeMeshes={nativeMeshSnapshot}
               status={status}
             />
             {workspace === 'trace' && (
@@ -944,6 +1132,12 @@ export default function App() {
               previewGrid={previewGrid}
               previewPosition={detectorPreview?.position ?? null}
               onClearPreview={() => setDetectorPreview(null)}
+              autoUpdate={autoUpdate}
+              onAutoUpdate={setAutoUpdate}
+              cacheRays={result?.measurement.rays ?? 0}
+              cacheTotalRays={result?.measurement.totalRays ?? 0}
+              previewExact={detectorPreview?.exact ?? null}
+              resultRevision={traceRecord?.identity.projectRevision ?? null}
             />
           )}
 

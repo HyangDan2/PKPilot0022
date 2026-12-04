@@ -1,11 +1,13 @@
 import { GUARD_SURFACE_ID, NUMERIC, SURFACE_ID, SURFACE_LABEL } from './constants';
 import type { ProjectFile } from './project';
 import { activeLed, activeReflector, activeShading } from './project';
-import { enabledGuardParts, guardSurface, lgpPart } from './parts';
+import { enabledGuardParts, guardSurface, lgpPart, partFaces, partMesh } from './parts';
+import type { PartFace } from './parts';
 import { buildHybridBodies } from './cad/imported';
 import type { HybridBody, ImportedMeshData } from './cad/imported';
 import type { Vec3 } from './types';
 import { vec3 } from './vec3';
+import { sceneIndex } from './sceneIndex';
 
 export interface SurfaceDef {
   id: number;
@@ -68,6 +70,37 @@ export interface HybridHit {
   normal: Vec3;
 }
 
+/** Locate the B-Rep face of a Part that carries a given outward normal. */
+const faceByNormal = (faces: PartFace[], axis: Vec3, sign: number): PartFace | null => {
+  for (const face of faces) {
+    const d = face.normal.x * axis.x + face.normal.y * axis.y + face.normal.z * axis.z;
+    if (d * sign > 0.999999) return face;
+  }
+  return null;
+};
+
+/** Convert a Part B-Rep face into the analytical optical surface it defines. */
+const surfaceFromFace = (
+  face: PartFace,
+  id: number,
+  label: string,
+  kind: SurfaceDef['kind'],
+): SurfaceDef => ({
+  id,
+  label,
+  kind,
+  origin: face.origin,
+  normal: face.normal,
+  uAxis: face.uAxis,
+  vAxis: face.vAxis,
+  uMin: face.uMin,
+  uMax: face.uMax,
+  vMin: face.vMin,
+  vMax: face.vMax,
+  geometryRevision: face.revision,
+  partId: face.partId,
+});
+
 export interface Hit {
   t: number;
   surface: SurfaceDef;
@@ -86,8 +119,7 @@ export function buildScene(
   const { length: L, width: W, thickness: T } = project.geometry.lgp;
   const hw = W / 2;
   const ht = T / 2;
-  type SurfaceSeed = Omit<SurfaceDef, 'geometryRevision' | 'partId'>;
-  const surf: SurfaceSeed[] = [];
+  const surf: SurfaceDef[] = [];
   const lgpPartConfig = lgpPart(project);
   const lgpRevision = lgpPartConfig?.geometryRevision ?? 1;
   const reflectorPart = project.parts.find((p) => p.kind === 'reflector');
@@ -99,123 +131,130 @@ export function buildScene(
   const lgpImported = lgpPartConfig?.geometrySource === 'imported';
   const reflectorImported = reflectorPart?.geometrySource === 'imported';
 
-  // 1 — entrance face X = 0 (outward normal -X)
-  surf.push({
-    id: SURFACE_ID.LGP_ENTRANCE,
-    label: SURFACE_LABEL[SURFACE_ID.LGP_ENTRANCE],
-    kind: 'lgp',
-    origin: vec3(0, 0, 0),
-    normal: vec3(-1, 0, 0),
-    uAxis: vec3(0, 1, 0),
-    vAxis: vec3(0, 0, 1),
-    uMin: -hw,
-    uMax: hw,
-    vMin: -ht,
-    vMax: ht,
-  });
-
-  // 2 — exit end X = L (outward normal +X)
-  surf.push({
-    id: SURFACE_ID.LGP_EXIT,
-    label: SURFACE_LABEL[SURFACE_ID.LGP_EXIT],
-    kind: 'lgp',
-    origin: vec3(L, 0, 0),
-    normal: vec3(1, 0, 0),
-    uAxis: vec3(0, 1, 0),
-    vAxis: vec3(0, 0, 1),
-    uMin: -hw,
-    uMax: hw,
-    vMin: -ht,
-    vMax: ht,
-  });
-
-  // 3 — top face Z = +T/2 (outward normal +Z); masked by a physical shading
-  // boundary (absorbing / reflecting). "reference" leaves the top face intact.
+  // ---------------------------------------------------------------------
+  // LGP surfaces — derived from the LGP Part's B-Rep faces (§2.2, §2.4).
+  // The same faces drive the render mesh (kern tessellation / partMesh),
+  // the STEP export body and this analytical fast path, so CAD, rendering
+  // and optics cannot disagree on position, normal or extent.
+  // ---------------------------------------------------------------------
+  const lgpFaces = lgpPartConfig?.native ? partFaces(lgpPartConfig) : [];
+  const lgpRevisionMatches =
+    lgpPartConfig?.native != null &&
+    Math.abs(lgpPartConfig.native.sizeMm.x - L) < 1e-6 &&
+    Math.abs(lgpPartConfig.native.sizeMm.y - W) < 1e-6 &&
+    Math.abs(lgpPartConfig.native.sizeMm.z - T) < 1e-6;
+  /**
+   * A Part whose B-Rep disagrees with the project geometry is a stale record and
+   * must not be traced (WO §2.5). The scene falls back to the declared box so the
+   * caller sees the requested geometry; the app reconciles the Part on the next
+   * mutation, which rebuilds it.
+   */
+  const lgpFaceList: PartFace[] = lgpRevisionMatches
+    ? lgpFaces
+    : [
+        ...partFaces({
+          id: 'part-lgp',
+          geometryRevision: lgpRevision,
+          native: { primitive: 'box', sizeMm: vec3(L, W, T), surface: 'planar' },
+          transform: { positionMm: vec3(L / 2, 0, 0), rotationDeg: vec3(0, 0, 0) },
+        } as unknown as Parameters<typeof partFaces>[0]),
+      ];
   const shadingConfig = activeShading(project);
   const physicalShading = shadingConfig.mode !== 'reference' && shadingConfig.length > 0;
   const topStart = physicalShading ? Math.min(shadingConfig.length, L) : 0;
-  surf.push({
-    id: SURFACE_ID.LGP_TOP,
-    label: SURFACE_LABEL[SURFACE_ID.LGP_TOP],
-    kind: 'lgp',
-    origin: vec3(0, 0, ht),
-    normal: vec3(0, 0, 1),
-    uAxis: vec3(1, 0, 0),
-    vAxis: vec3(0, 1, 0),
-    uMin: topStart,
-    uMax: L,
-    vMin: -hw,
-    vMax: hw,
-  });
 
-  // 4 — bottom face Z = -T/2 (outward normal -Z)
-  surf.push({
-    id: SURFACE_ID.LGP_BOTTOM,
-    label: SURFACE_LABEL[SURFACE_ID.LGP_BOTTOM],
-    kind: 'lgp',
-    origin: vec3(0, 0, -ht),
-    normal: vec3(0, 0, -1),
-    uAxis: vec3(1, 0, 0),
-    vAxis: vec3(0, 1, 0),
-    uMin: 0,
-    uMax: L,
-    vMin: -hw,
-    vMax: hw,
-  });
+  const pushFace = (
+    faces: PartFace[],
+    axis: Vec3,
+    sign: number,
+    id: number,
+    label: string,
+    kind: SurfaceDef['kind'],
+  ): SurfaceDef | null => {
+    const face = faceByNormal(faces, axis, sign);
+    if (!face) return null;
+    const surface = surfaceFromFace(face, id, label, kind);
+    surf.push(surface);
+    return surface;
+  };
 
-  // 5 — side +Y (outward normal +Y)
-  surf.push({
-    id: SURFACE_ID.LGP_SIDE_POS_Y,
-    label: SURFACE_LABEL[SURFACE_ID.LGP_SIDE_POS_Y],
-    kind: 'lgp',
-    origin: vec3(0, hw, 0),
-    normal: vec3(0, 1, 0),
-    uAxis: vec3(1, 0, 0),
-    vAxis: vec3(0, 0, 1),
-    uMin: 0,
-    uMax: L,
-    vMin: -ht,
-    vMax: ht,
-  });
+  const axisX = vec3(1, 0, 0);
+  const axisY = vec3(0, 1, 0);
+  const axisZ = vec3(0, 0, 1);
 
-  // 6 — side -Y (outward normal -Y)
-  surf.push({
-    id: SURFACE_ID.LGP_SIDE_NEG_Y,
-    label: SURFACE_LABEL[SURFACE_ID.LGP_SIDE_NEG_Y],
-    kind: 'lgp',
-    origin: vec3(0, -hw, 0),
-    normal: vec3(0, -1, 0),
-    uAxis: vec3(1, 0, 0),
-    vAxis: vec3(0, 0, 1),
-    uMin: 0,
-    uMax: L,
-    vMin: -ht,
-    vMax: ht,
-  });
+  // 1 — entrance face (outward normal −X, at the minimum X of the B-Rep)
+  pushFace(lgpFaceList, axisX, -1, SURFACE_ID.LGP_ENTRANCE, SURFACE_LABEL[SURFACE_ID.LGP_ENTRANCE], 'lgp');
+  // 2 — exit end (outward normal +X)
+  pushFace(lgpFaceList, axisX, 1, SURFACE_ID.LGP_EXIT, SURFACE_LABEL[SURFACE_ID.LGP_EXIT], 'lgp');
+  // 3 — top face (outward +Z), masked by a physical shading boundary: the part
+  // of the face below the shading length leaves the analytical surface.
+  const topFace = pushFace(
+    lgpFaceList,
+    axisZ,
+    1,
+    SURFACE_ID.LGP_TOP,
+    SURFACE_LABEL[SURFACE_ID.LGP_TOP],
+    'lgp',
+  );
+  if (topFace && topStart > 0) {
+    const uCut = (topStart - topFace.origin.x) * topFace.uAxis.x;
+    if (topFace.uAxis.x >= 0) topFace.uMin = Math.max(topFace.uMin, uCut);
+    else topFace.uMax = Math.min(topFace.uMax, uCut);
+  }
+  // 4 — bottom face (outward −Z)
+  pushFace(lgpFaceList, axisZ, -1, SURFACE_ID.LGP_BOTTOM, SURFACE_LABEL[SURFACE_ID.LGP_BOTTOM], 'lgp');
+  // 5, 6 — the two side faces (outward ±Y)
+  pushFace(lgpFaceList, axisY, 1, SURFACE_ID.LGP_SIDE_POS_Y, SURFACE_LABEL[SURFACE_ID.LGP_SIDE_POS_Y], 'lgp');
+  pushFace(lgpFaceList, axisY, -1, SURFACE_ID.LGP_SIDE_NEG_Y, SURFACE_LABEL[SURFACE_ID.LGP_SIDE_NEG_Y], 'lgp');
 
-  // 7 — reflector plane below the LGP
+  // 7 — reflector plane below the LGP: the top face of the Reflector Part
   const reflConfig = activeReflector(project);
   let reflector: Scene['reflector'] = null;
   if (reflConfig.enabled && reflConfig.reflectance > 0) {
+    const reflFaces = reflectorPart?.native ? partFaces(reflectorPart) : [];
+    const reflTop = faceByNormal(reflFaces, axisZ, 1);
+    // Use the B-Rep face only while it agrees with the project reflector block;
+    // a legacy edit that has not been reconciled yet keeps the declared plane
+    // (and the app reconciles the Part on the next mutation).
+    const consistent =
+      reflTop != null &&
+      Math.abs(reflTop.uMax - reflTop.uMin - reflConfig.length) < 1e-6 &&
+      Math.abs(reflTop.origin.x - reflTop.uMin + reflConfig.extension) < 1e-6 &&
+      Math.abs(reflTop.origin.z - (-ht - Math.max(reflConfig.airGap, 1e-5))) < 1e-6;
+    let surface: SurfaceDef | null = null;
+    if (reflTop && consistent) {
+      surface = surfaceFromFace(
+        reflTop,
+        SURFACE_ID.REFLECTOR,
+        SURFACE_LABEL[SURFACE_ID.REFLECTOR],
+        'reflector',
+      );
+      surf.push(surface);
+    }
     const gap = Math.max(reflConfig.airGap, 1e-5);
-    const z = -ht - gap;
-    const xMin = -reflConfig.extension;
-    const xMax = -reflConfig.extension + reflConfig.length;
-    const yMax = reflConfig.width / 2;
-    reflector = { z, xMin, xMax, yMin: -yMax, yMax };
-    surf.push({
-      id: SURFACE_ID.REFLECTOR,
-      label: SURFACE_LABEL[SURFACE_ID.REFLECTOR],
-      kind: 'reflector',
-      origin: vec3(0, 0, z),
-      normal: vec3(0, 0, 1),
-      uAxis: vec3(1, 0, 0),
-      vAxis: vec3(0, 1, 0),
-      uMin: xMin,
-      uMax: xMax,
-      vMin: -yMax,
-      vMax: yMax,
-    });
+    const z = surface ? surface.origin.z : -ht - gap;
+    const xMin = surface ? surface.origin.x + surface.uMin : -reflConfig.extension;
+    const xMax = surface ? surface.origin.x + surface.uMax : -reflConfig.extension + reflConfig.length;
+    const yMax = surface ? surface.vMax : reflConfig.width / 2;
+    const yMin = surface ? surface.vMin : -reflConfig.width / 2;
+    reflector = { z, xMin, xMax, yMin, yMax };
+    if (!surface) {
+      surf.push({
+        id: SURFACE_ID.REFLECTOR,
+        label: SURFACE_LABEL[SURFACE_ID.REFLECTOR],
+        kind: 'reflector',
+        origin: vec3(0, 0, z),
+        normal: vec3(0, 0, 1),
+        uAxis: axisX,
+        vAxis: axisY,
+        uMin: xMin,
+        uMax: xMax,
+        vMin: yMin,
+        vMax: yMax,
+        geometryRevision: reflectorRevision,
+        partId: 'part-reflector',
+      });
+    }
   }
 
   // 8 — physical shading boundary over the top face, X in [0, Ls]
@@ -229,12 +268,14 @@ export function buildScene(
       kind: 'shading',
       origin: vec3(0, 0, ht),
       normal: vec3(0, 0, 1),
-      uAxis: vec3(1, 0, 0),
-      vAxis: vec3(0, 1, 0),
+      uAxis: axisX,
+      vAxis: axisY,
       uMin: 0,
       uMax: xMax,
       vMin: -hw,
       vMax: hw,
+      geometryRevision: lgpRevision,
+      partId: 'part-lgp',
     });
   }
 
@@ -248,6 +289,8 @@ export function buildScene(
 
   // CP2 — Optical Guards (§7). Only enabled Guards enter the optical scene;
   // a disabled Guard is absent from both the renderer and the intersection solver.
+  // The optical surface is the inner B-Rep face of the Guard Part (§3.2), and
+  // the scene bound comes from the same Part mesh the viewport draws.
   const guards: GuardDef[] = [];
   const guardSurfaces: SurfaceDef[] = [];
   const guardBounds: Vec3[] = [];
@@ -274,10 +317,28 @@ export function buildScene(
       geometryRevision: part.geometryRevision,
       partId: part.id,
     });
-    guardBounds.push(
-      vec3(plane.origin.x - Math.abs(plane.uAxis.x) * plane.uMax, plane.origin.y - Math.abs(plane.vAxis.y) * plane.vMax, plane.origin.z),
-      vec3(plane.origin.x + Math.abs(plane.uAxis.x) * plane.uMax, plane.origin.y + Math.abs(plane.vAxis.y) * plane.vMax, plane.origin.z),
-    );
+    const mesh = partMesh(part);
+    if (mesh.positions.length > 0) {
+      let x0 = Infinity, y0 = Infinity, z0 = Infinity;
+      let x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+      for (let i = 0; i < mesh.positions.length; i += 3) {
+        const x = mesh.positions[i];
+        const y = mesh.positions[i + 1];
+        const z = mesh.positions[i + 2];
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (z < z0) z0 = z;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+        if (z > z1) z1 = z;
+      }
+      guardBounds.push(vec3(x0, y0, z0), vec3(x1, y1, z1));
+    } else {
+      guardBounds.push(
+        vec3(plane.origin.x - Math.abs(plane.uAxis.x) * plane.uMax, plane.origin.y - Math.abs(plane.vAxis.y) * plane.vMax, plane.origin.z),
+        vec3(plane.origin.x + Math.abs(plane.uAxis.x) * plane.uMax, plane.origin.y + Math.abs(plane.vAxis.y) * plane.vMax, plane.origin.z),
+      );
+    }
   }
 
   const bmin = vec3(minX, -yExtent, zMin);
@@ -312,10 +373,10 @@ export function buildScene(
     ...surf
       .filter((s) => !(lgpImported && s.kind === 'lgp') && !(reflectorImported && s.kind === 'reflector'))
       .map((s) => ({
-      ...s,
-      geometryRevision: s.id === SURFACE_ID.REFLECTOR ? reflectorRevision : lgpRevision,
-      partId: s.id === SURFACE_ID.REFLECTOR ? 'part-reflector' : 'part-lgp',
-    })),
+        ...s,
+        geometryRevision: s.geometryRevision ?? lgpRevision,
+        partId: s.partId ?? 'part-lgp',
+      })),
     ...guardSurfaces,
   ];
 
@@ -367,7 +428,13 @@ export function intersectSurface(
   return { t, surface: s, point: vec3(px, py, pz) };
 }
 
-/** Nearest surface hit for a ray, excluding hits closer than `minT`. */
+/**
+ * Nearest surface hit for a ray, excluding hits closer than `minT`.
+ *
+ * Implemented on the allocation-free SceneIndex (WO-R2-POC-CORRECTION §5.6): the
+ * LGP faces are solved as one slab test and no temporary object is created per
+ * surface. The returned Hit is built only once, for the winning surface.
+ */
 export function intersectScene(
   scene: Scene,
   ox: number,
@@ -378,13 +445,15 @@ export function intersectScene(
   dz: number,
   minT = NUMERIC.PARALLEL_EPS,
 ): Hit | null {
-  let best: Hit | null = null;
-  const surfaces = scene.surfaces;
-  for (let i = 0; i < surfaces.length; i++) {
-    const h = intersectSurface(ox, oy, oz, dx, dy, dz, surfaces[i]);
-    if (h && h.t > minT && (!best || h.t < best.t)) best = h;
-  }
-  return best;
+  const index = sceneIndex(scene);
+  const hit = index.nearest(ox, oy, oz, dx, dy, dz, minT);
+  if (hit < 0) return null;
+  const t = index.hitT;
+  return {
+    t,
+    surface: scene.surfaces[hit],
+    point: vec3(ox + dx * t, oy + dy * t, oz + dz * t),
+  };
 }
 
 /**

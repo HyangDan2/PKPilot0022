@@ -21,6 +21,8 @@ interface ViewportProps {
   onDetectorDrag?: (detectorId: string, position: number, commit: boolean) => void;
   /** CP4/CP5 — imported CAD Body tessellation (world space). */
   importedMeshes?: Record<string, ImportedMeshData | undefined>;
+  /** CP1 — native Part tessellation from the CAD Kernel (world space). */
+  nativeMeshes?: Record<string, ImportedMeshData | undefined>;
   status: string;
 }
 
@@ -48,6 +50,7 @@ export function Viewport({
   onInstance,
   onDetectorDrag,
   importedMeshes,
+  nativeMeshes,
   status,
 }: ViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -85,6 +88,10 @@ export function Viewport({
   useEffect(() => {
     if (importedMeshes) workbenchRef.current?.setImportedMeshes(importedMeshes);
   }, [importedMeshes]);
+
+  useEffect(() => {
+    if (nativeMeshes) workbenchRef.current?.setNativeMeshes(nativeMeshes);
+  }, [nativeMeshes]);
 
   useEffect(() => {
     workbenchRef.current?.setProject(project);

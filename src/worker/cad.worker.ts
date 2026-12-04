@@ -27,7 +27,7 @@ import type { ProjectFile } from '../engine/project';
 export type CadWorkerRequest =
   | { type: 'cp0' }
   | { type: 'part-sync'; project: ProjectFile }
-  | { type: 'part-mesh'; partId: string }
+  | { type: 'part-mesh'; partId: string; linearDeflectionMm?: number; angularDeflectionRad?: number }
   | { type: 'step-import'; text: string; fileName: string }
   | { type: 'step-export'; project: ProjectFile; partIds?: string[]; mode: 'selected' | 'assembly' }
   | { type: 'imported-mesh'; project: ProjectFile; partId: string }
@@ -134,7 +134,12 @@ ctx.onmessage = async (event: MessageEvent<CadWorkerRequest>) => {
     if (request?.type === 'part-mesh') {
       postWithId({ type: 'stage', stage: 'part-mesh' }, id);
       const oc = await loadKernel();
-      const mesh = brepCache.mesh(oc, request.partId);
+      const mesh = brepCache.mesh(
+        oc,
+        request.partId,
+        request.linearDeflectionMm ?? 0.05,
+        request.angularDeflectionRad ?? 0.3,
+      );
       if (!mesh) throw new Error(`Part ${request.partId} is not in the B-Rep cache.`);
       postWithId({ type: 'mesh', mesh }, id);
       return;

@@ -6,11 +6,13 @@ import type { DetectorConfig, ProjectFile } from '../engine/project';
 import {
   OPTICAL_ROLE_LABEL,
   PART_LABEL,
+  TESSELATION_PRESETS,
   bumpGeometry,
   deletePart,
   duplicatePart,
   partById,
   renamePart,
+  tessellationQuality,
 } from '../engine/parts';
 import type { OpticalRole, PartConfig } from '../engine/parts';
 import { effectiveSerration } from '../engine/serration';
@@ -1368,6 +1370,40 @@ export function PropertyDrawer({
                 checked={project.simulation.bulkAbsorption}
                 onChange={(v) => update((p) => void (p.simulation.bulkAbsorption = v))}
               />
+              <Field
+                label="Solver"
+                hint="Deterministic: 모든 Fresnel 분기 추적(기준/검증). Fast: 확률 Fresnel + Russian Roulette(대규모 Distribution). Auto: Guard가 있거나 2,000 rays 이상이면 Fast."
+              >
+                <Segmented
+                  value={project.simulation.solverMode ?? 'auto'}
+                  ariaLabel="Solver mode"
+                  options={[
+                    { value: 'auto' as const, label: 'Auto' },
+                    { value: 'deterministic' as const, label: 'Det.' },
+                    { value: 'fast' as const, label: 'Fast' },
+                  ]}
+                  onChange={(v) => update((p) => void (p.simulation.solverMode = v))}
+                />
+              </Field>
+            </Section>
+            <Section title="Tessellation Quality" defaultOpen>
+              <div className="preset-row">
+                {(Object.keys(TESSELATION_PRESETS) as Array<'fast' | 'standard' | 'fine'>).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`preset ${(project.tessellation?.preset ?? 'standard') === key ? 'active' : ''}`}
+                    onClick={() => update((p) => void (p.tessellation = { ...(p.tessellation ?? { preset: 'standard' }), preset: key }))}
+                    data-testid={`tessellation-${key}`}
+                  >
+                    {TESSELATION_PRESETS[key].label} {TESSELATION_PRESETS[key].linearDeflectionMm}
+                  </button>
+                ))}
+              </div>
+              <div className="mini-note">
+                Rendering Mesh와 Optical Mesh는 같은 Geometry Revision·Tessellation Quality를 사용합니다. 재질/광학 속성
+                변경은 재텍셀레이션을 유발하지 않습니다.
+              </div>
             </Section>
             <Section title="Advanced" defaultOpen={false}>
               <Field label="Max bounces">
@@ -1388,6 +1424,31 @@ export function PropertyDrawer({
                   onChange={(v) => update((p) => void (p.simulation.minPowerFraction = v))}
                 />
               </Field>
+              <Field label="Linear deflection" unit="mm">
+                <NumberInput
+                  value={tessellationQuality(project).linearDeflectionMm}
+                  min={0.001}
+                  max={2}
+                  digits={3}
+                  onChange={(v) =>
+                    update((p) => void (p.tessellation = { ...(p.tessellation ?? { preset: 'standard' }), linearDeflectionMm: v }))
+                  }
+                />
+              </Field>
+              <Field label="Angular deflection" unit="rad">
+                <NumberInput
+                  value={tessellationQuality(project).angularDeflectionRad}
+                  min={0.01}
+                  max={1.2}
+                  digits={3}
+                  onChange={(v) =>
+                    update((p) => void (p.tessellation = { ...(p.tessellation ?? { preset: 'standard' }), angularDeflectionRad: v }))
+                  }
+                />
+              </Field>
+              <div className="mini-note">
+                Triangle count · BVH build time · Mesh memory는 Part Drawer의 CAD B-Rep (Worker) 패널에서 확인합니다.
+              </div>
             </Section>
           </>
         );

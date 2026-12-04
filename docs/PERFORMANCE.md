@@ -1,4 +1,33 @@
-# Performance Benchmark — GEISLI Engine v1.0 / LUMINÉA R1.0.0-rc.2
+# Performance Benchmark — GEISLI Engine v2.0 / LUMINÉA R2.0.0-poc.2
+
+## R2.0.0-poc.2 (2026-12-04) — WO-R2-POC-CORRECTION
+
+측정 환경: Linux x64, Node v20.18.1, 단일 코어, `vite-node`, Detector 계측 + KPI 포함.
+시나리오: **Entrance Shielded BLU** (Upper/Rear/End/Left/Right Guard ON, Lower OFF + Reflector), 동일 Guard 형상.
+원자료: `npx vite-node scripts/profile-r2poc.ts`, `npx vite-node scripts/preview-bench.ts`.
+
+| Rays | Deterministic (reference) | **Fast Monte Carlo** | PoC Target | 결과 |
+| ---: | ---: | ---: | ---: | --- |
+| 500 | 843.1 ms | **107.6 ms** | ≤ 1 s | PASS (7.8× vs deterministic) |
+| 2,000 | 2,100.1 ms | **179.0 ms** | ≤ 3 s | PASS |
+| 10,000 | — (≈11 s) | **711.3 ms** | ≤ 10 s | PASS |
+| 100,000 | — (≈110 s) | **5.441 s** | ≤ 60 s | PASS |
+
+- 기존 WO 기준값 Guard ON 500 rays = **19.259 s** → 107.6 ms (≈179×). 최우선 Gate(10× 이상) 충족.
+- Segment 수: 결정론 344~2,515 /ray → Fast **22 /ray**, branch split 7,989/500 rays → **0**.
+- Intersection: SceneIndex(무할당 + LGP slab) **393 ns/call** (300k 호출).
+- Detector Preview(cache 재계측): **1.4 / 2.7 / 4.1 / 5.8 ms** (500 / 2k / 10k / 100k).
+- UI: **60.6 FPS** (Chromium + SwiftShader, idle render). 목표 30 FPS.
+- 정확도(Fast vs Deterministic, 100k): Coupling −0.04 %, Guided −0.02 %, Escape +1.12 %,
+  Absorbed +0.14 %, Guard Absorbed +0.60 % (결정론 잔여 바닥 0.02 % 기준).
+- 메모리(100k): Measurement Cache 2.3 MB · Render Buffer 5.7 MB (TypedArray, stride 정책 유지).
+
+Browser subpath(UAT): 500 rays worker 122 ms · 2,000 rays worker 122~179 ms
+(사용자 체감 wall time은 결과 전송·React 재렌더·WebGL 버퍼 갱신 포함 1.8~2.7 s).
+
+---
+
+## R1.0.0-rc.2 baseline (참고)
 
 ## RC2 (2026-12-03) — RC1 baseline 대비
 

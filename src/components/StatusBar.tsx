@@ -84,7 +84,7 @@ export function StatusBar({ status, kpi, resultStatus, running, message, sweep }
       <span className={`sb-state ${sweep ? sweep.status : resultStatus}`}>
         {running ? 'RUNNING' : (sweep ? sweep.status : resultStatus).toUpperCase()}
       </span>
-      <span className="sb-engine">GEISLI Engine v1.0</span>
+      <span className="sb-engine">GEISLI Engine v2.0</span>
     </footer>
   );
 }

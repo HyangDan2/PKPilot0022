@@ -133,6 +133,32 @@ export interface SimulationConfig {
   minPowerAbs: number;
   /** Include Beer–Lambert bulk absorption in the LGP. */
   bulkAbsorption: boolean;
+  /**
+   * WO-R2-POC-CORRECTION §5.3 — Solver mode.
+   *   deterministic — Fresnel branches are all followed (reference / inspector)
+   *   fast          — probabilistic Fresnel + Russian Roulette (large sweeps)
+   *   auto          — fast for distribution runs with Guards or ≥2,000 rays
+   */
+  solverMode?: SolverMode;
+}
+
+export type SolverMode = 'deterministic' | 'fast' | 'auto';
+
+/** WO-R2-POC-CORRECTION §8 — user-controlled CAD tessellation quality. */
+export interface TessellationConfig {
+  preset: 'fast' | 'standard' | 'fine';
+  /** Effective linear deflection (mm) — Advanced override of the preset. */
+  linearDeflectionMm?: number;
+  /** Effective angular deflection (rad) — Advanced override of the preset. */
+  angularDeflectionRad?: number;
+}
+
+/** WO-R2-POC-CORRECTION §4.4 — the BLU structure preset last applied. */
+export interface BlueprintConfig {
+  preset: 'open-lgp' | 'entrance-shielded-blu' | 'edge-wrapped-blu';
+  name: string;
+  appliedAt: string;
+  notes: string[];
 }
 
 export interface DetectorConfig {
@@ -277,6 +303,10 @@ export interface ProjectFile {
   serration: SerrationConfig;
   /** R2 CP4/CP6 — original STEP sources of the Imported Parts. */
   cadSources: CadSource[];
+  /** WO-R2-POC-CORRECTION §8 — tessellation quality of the render/optical mesh. */
+  tessellation?: TessellationConfig;
+  /** WO-R2-POC-CORRECTION §4.4 — the BLU structure preset last applied. */
+  blueprint?: BlueprintConfig;
 }
 
 export interface ValidationResult {
@@ -299,8 +329,8 @@ export function createDefaultProject(): ProjectFile {
       author: 'HD2Lab',
       createdAt: DEMO_TIMESTAMP,
       modifiedAt: DEMO_TIMESTAMP,
-      app: 'LUMINÉA R1.0.0-rc.2',
-      engine: 'GEISLI Engine v1.0',
+      app: 'LUMINÉA R2.0.0-poc.2',
+      engine: 'GEISLI Engine v2.0',
     },
     geometry: {
       lgp: { length: 30, width: 30, thickness: 1.5 },
@@ -367,6 +397,7 @@ export function createDefaultProject(): ProjectFile {
       minPowerFraction: 1e-6,
       minPowerAbs: 1e-9,
       bulkAbsorption: true,
+      solverMode: 'deterministic',
     },
     analysis: {
       roiStartX: 2,
@@ -393,6 +424,7 @@ export function createDefaultProject(): ProjectFile {
       preservePower: true,
     },
     cadSources: [],
+    tessellation: { preset: 'standard' },
   };
   project.parts = createDefaultParts(project);
   return project;
@@ -599,6 +631,8 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
       Array.isArray(raw.parts) && raw.parts.length ? (raw.parts as PartConfig[]) : [],
     serration: { ...base.serration, ...(raw.serration ?? {}) },
     cadSources: Array.isArray(raw.cadSources) ? raw.cadSources : [],
+    tessellation: { ...base.tessellation, ...(raw.tessellation ?? {}) },
+    blueprint: raw.blueprint,
   }) as ProjectFile;
 
   // R2 CP1 — a 1.0.0 / 1.1.0 project has no Part model yet: derive it from the
