@@ -3,6 +3,7 @@ import { activeLed, activeReflector } from '../engine/project';
 import type { ProjectFile } from '../engine/project';
 import { PART_LABEL, isGuardKind, unassignedImportedParts } from '../engine/parts';
 import { effectiveSerration } from '../engine/serration';
+import { resolveExtraction } from '../engine/extraction';
 import type { ObjectSelection } from '../state/types';
 
 interface ObjectTreeProps {
@@ -52,6 +53,7 @@ export function ObjectTree({
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
   const serration = effectiveSerration(project);
+  const extraction = resolveExtraction(project);
   const unassigned = unassignedImportedParts(project);
 
   const rows = useMemo<Row[]>(() => {
@@ -69,6 +71,25 @@ export function ObjectTree({
         summary: `${project.materials.lgp.name} · n ${project.materials.lgp.refractiveIndex.toFixed(2)}`,
         depth: 1,
         selection: { kind: 'material' },
+      },
+      {
+        key: 'extraction',
+        label: 'Bottom Surface · Extraction Pattern',
+        summary: `${extraction.config.enabled && extraction.config.mode === 'effective' ? 'ON' : 'OFF'} · ${
+          extraction.config.patternType === 'none'
+            ? 'None'
+            : extraction.config.patternType === 'uniform'
+              ? `Uniform ${(extraction.config.uniformProbability * 100).toFixed(0)} %`
+              : extraction.config.patternType === 'linear'
+                ? `Linear ${(extraction.config.startProbability * 100).toFixed(0)}→${(extraction.config.endProbability * 100).toFixed(0)} %`
+                : extraction.config.patternType === 'nonlinear'
+                  ? `Nonlinear γ ${extraction.config.gamma}`
+                  : extraction.config.patternType === 'segmented'
+                    ? `Segmented ×${extraction.config.segments.length}`
+                    : 'Custom Map'
+        }`,
+        depth: 1,
+        selection: { kind: 'extraction' },
       },
       {
         key: 'led',

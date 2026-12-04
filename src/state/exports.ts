@@ -159,6 +159,9 @@ export function kpiCsv(kpi: KpiReport): string {
     ['residual_W', kpi.residual.toExponential(9)],
     ['energy_balance_error_W', kpi.energyBalanceError.toExponential(9)],
     ['energy_balance_rel', kpi.energyBalanceRelError.toExponential(9)],
+    ['estimator_adjustment_W', kpi.estimatorAdjustmentPower.toExponential(9)],
+    ['energy_conservation_error_W', kpi.energyConservationError.toExponential(9)],
+    ['energy_conservation_rel', kpi.energyConservationRelError.toExponential(9)],
     ['rays', String(kpi.rayCount)],
   ];
   return `metric,value\n${rows.map(([k, v]) => `${k},${v}`).join('\n')}\n`;

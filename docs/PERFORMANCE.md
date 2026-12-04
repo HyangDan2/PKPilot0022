@@ -1,5 +1,9 @@
 # Performance Benchmark — GEISLI Engine v2.0 / LUMINÉA R2.0.0-poc.2
 
+> **R2.1 (GEISLI v2.1) 성능은 [`R21-PERFORMANCE.md`](R21-PERFORMANCE.md)** 를 참조하세요.
+> Extraction ON/OFF · 2k/10k/100k · segments/sec · Detector/Pattern preview 실측과 에너지 보존 수치를
+> 함께 기록합니다.
+
 ## R2.0.0-poc.2 (2026-12-04) — WO-R2-POC-CORRECTION
 
 측정 환경: Linux x64, Node v20.18.1, 단일 코어, `vite-node`, Detector 계측 + KPI 포함.

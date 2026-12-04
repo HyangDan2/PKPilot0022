@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
 import {
+  angularDistributionHV,
   angularHistogram,
   cellDensities,
+  computeOutputKpi,
+  outputDetectorGrid,
   profileAlongU,
   profileAlongV,
   xScanSeries,
 } from '../engine/analysis';
-import type { KpiReport } from '../engine/analysis';
+import type { KpiReport, OutputKpiReport } from '../engine/analysis';
+import { patternPreviewRaster } from '../engine/extraction';
 import type { DetectorGrid } from '../engine/detector';
 import type { ProjectFile } from '../engine/project';
 import { RAY_CLASSIFICATION_LABEL, RAY_CLASSIFICATIONS } from '../engine/types';
@@ -121,6 +125,8 @@ export function AnalysisWorkspace({
 }: AnalysisWorkspaceProps) {
   const [contextOpen, setContextOpen] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  /** R2.1 CP3 — Analysis mode: Internal Propagation / Surface Output. */
+  const [mode, setMode] = useState<'internal' | 'output'>('internal');
 
   const detection = result?.detection ?? null;
   const grids = detection?.detectors ?? [];
@@ -179,6 +185,32 @@ export function AnalysisWorkspace({
 
   return (
     <div className={`analysis-ws ${stale ? 'is-stale' : ''}`} data-testid="analysis-panel">
+      <div className="analysis-mode-tabs" role="tablist" aria-label="Analysis mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'internal'}
+          className={`analysis-mode ${mode === 'internal' ? 'active' : ''}`}
+          onClick={() => setMode('internal')}
+          data-testid="analysis-mode-internal"
+        >
+          Internal Propagation
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'output'}
+          className={`analysis-mode ${mode === 'output' ? 'active' : ''}`}
+          onClick={() => setMode('output')}
+          data-testid="analysis-mode-output"
+        >
+          Surface Output
+        </button>
+      </div>
+      {mode === 'output' ? (
+        <SurfaceOutputPanel project={project} result={result} theme={theme} />
+      ) : (
+        <>
       <div className="kpi-band" data-testid="analysis-kpi">
         <PrimaryKpi
           label="Coupling Efficiency"
@@ -611,11 +643,17 @@ export function AnalysisWorkspace({
                     <dd>{kpi ? `${power(kpi.absorbed)} · ${power(kpi.residual)}` : '—'}</dd>
                   </div>
                   <div>
-                    <dt>Energy balance error</dt>
-                    <dd className={kpi && Math.abs(kpi.energyBalanceRelError) < 1e-6 ? 'ok' : ''}>
-                      {kpi ? `${(kpi.energyBalanceRelError * 100).toExponential(2)} %` : '—'}
+                    <dt>Energy conservation error</dt>
+                    <dd className={kpi && Math.abs(kpi.energyConservationRelError) < 1e-9 ? 'ok' : ''}>
+                      {kpi ? `${(kpi.energyConservationRelError * 100).toExponential(2)} %` : '—'}
                     </dd>
                   </div>
+                  {kpi && Math.abs(kpi.estimatorAdjustmentPower) > 0 && (
+                    <div>
+                      <dt>MC estimator weight (RR)</dt>
+                      <dd>{power(kpi.estimatorAdjustmentPower)}</dd>
+                    </div>
+                  )}
                   <div>
                     <dt>External X flux (not guided)</dt>
                     <dd>
@@ -675,8 +713,284 @@ export function AnalysisWorkspace({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
+}
+
+/**
+ * R2.1 CP3/WP-06 — Surface Output panel.
+ *
+ * Every number comes from the six-term Surface Output ledger and the Output XY
+ * detector; TIR is never output and a re-entry is never counted twice. All
+ * values are radiometric (W, W/mm², %) — never cd/m² or BLU luminance.
+ */
+function SurfaceOutputPanel({
+  project,
+  result,
+  theme,
+}: {
+  project: ProjectFile;
+  result: TraceResult | null;
+  theme: 'light' | 'dark';
+}): JSX.Element {
+  const colors = {
+    accent: theme === 'dark' ? '#a78bfa' : '#7c4dff',
+    accent2: theme === 'dark' ? '#38bdf8' : '#0284c7',
+    accent3: theme === 'dark' ? '#4ade80' : '#15803d',
+    warn: theme === 'dark' ? '#fbbf24' : '#b45309',
+  };
+  const output: OutputKpiReport | null = result ? computeOutputKpi(result, project) : null;
+  const grid = result ? outputDetectorGrid(result.detection) : null;
+  const angular = result ? angularDistributionHV(result) : null;
+  // Output grid axes: u = X, v = Y for an XY detector. Power per X column (W)
+  // and power per Y column (W) over the ROI, both with zero bins kept.
+  const outputX: Array<{ x: number; y: number }> = [];
+  const outputY: Array<{ x: number; y: number }> = [];
+  if (grid && output) {
+    const roi = output.roi;
+    for (let iu = 0; iu < grid.nu; iu++) {
+      let sum = 0;
+      let used = false;
+      for (let iv = 0; iv < grid.nv; iv++) {
+        const cell = iv * grid.nu + iu;
+        const u = grid.uMin + ((iu + 0.5) / grid.nu) * (grid.uMax - grid.uMin);
+        if (u < roi.x0 - 1e-9 || u > roi.x1 + 1e-9) continue;
+        used = true;
+        sum += Math.max(0, grid.forward[cell] - grid.backward[cell]);
+      }
+      if (!used) continue;
+      outputX.push({ x: grid.uMin + ((iu + 0.5) / grid.nu) * (grid.uMax - grid.uMin), y: sum });
+    }
+    for (let iv = 0; iv < grid.nv; iv++) {
+      let sum = 0;
+      for (let iu = 0; iu < grid.nu; iu++) {
+        const cell = iv * grid.nu + iu;
+        const u = grid.uMin + ((iu + 0.5) / grid.nu) * (grid.uMax - grid.uMin);
+        if (u < roi.x0 - 1e-9 || u > roi.x1 + 1e-9) continue;
+        sum += Math.max(0, grid.forward[cell] - grid.backward[cell]);
+      }
+      outputY.push({ x: grid.vMin + ((iv + 0.5) / grid.nv) * (grid.vMax - grid.vMin), y: sum });
+    }
+  }
+  const series = result ? xScanSeries(result.detection, project) : [];
+  const pattern = patternPreviewRaster(project, project.extraction, 64, 8);
+  const patternX = Array.from({ length: pattern.nx }, (_, i) =>
+    ((i + 0.5) / pattern.nx) * project.geometry.lgp.length,
+  );
+  const patternMean = patternX.map((_, i) => {
+    let sum = 0;
+    for (let j = 0; j < pattern.ny; j++) sum += pattern.values[j * pattern.nx + i];
+    return sum / pattern.ny;
+  });
+  const patternMax = patternX.map((_, i) => {
+    let max = 0;
+    for (let j = 0; j < pattern.ny; j++) max = Math.max(max, pattern.values[j * pattern.nx + i]);
+    return max;
+  });
+  // Output power per X-region (6 bands over the ROI).
+  const regions: BarItem[] = [];
+  if (grid && output) {
+    const bands = 6;
+    const span = Math.max(1e-9, output.roi.x1 - output.roi.x0);
+    const sums = new Array<number>(bands).fill(0);
+    for (let iv = 0; iv < grid.nv; iv++) {
+      for (let iu = 0; iu < grid.nu; iu++) {
+        const { u } = cellCentreOf(grid, iu, iv);
+        if (u < output.roi.x0 || u > output.roi.x1) continue;
+        const band = Math.min(bands - 1, Math.floor(((u - output.roi.x0) / span) * bands));
+        const cell = iv * grid.nu + iu;
+        sums[band] += Math.max(0, grid.forward[cell] - grid.backward[cell]);
+      }
+    }
+    sums.forEach((value, i) => {
+      regions.push({
+        label: `${(output.roi.x0 + (span * i) / bands).toFixed(0)}–${(output.roi.x0 + (span * (i + 1)) / bands).toFixed(0)} mm`,
+        value,
+        color: colors.accent,
+      });
+    });
+  }
+  const surface = output?.surface ?? null;
+  return (
+    <div className="surface-output" data-testid="surface-output-panel">
+      <div className="kpi-band" data-testid="output-kpi">
+        <PrimaryKpi
+          label="Output Efficiency"
+          value={output ? pct(output.outputEfficiency) : '—'}
+          sub={output ? `net output ${power(output.netOutputPower)} / input ${power(output.inputPower)}` : undefined}
+          testId="kpi-output-efficiency"
+        />
+        <PrimaryKpi
+          label="Extraction Efficiency"
+          value={output ? pct(output.extractionEfficiency) : '—'}
+          sub={output ? `net output / first-entry ${power(output.coupledPower)}` : undefined}
+          testId="kpi-extraction-efficiency"
+        />
+        <PrimaryKpi
+          label="Output Uniformity"
+          value={output?.uniformity ? pct(output.uniformity.uniformity, 1) : 'N/A'}
+          sub={
+            output?.uniformity
+              ? `min/max · ROI ${output.roi.x0}–${output.roi.x1} mm · ${confidenceLabel(output.uniformity.confidence.level)}`
+              : '출력 없음 (N/A)'
+          }
+          tone={output?.uniformity?.confidence.level === 'insufficient' ? 'warn' : undefined}
+          testId="kpi-output-uniformity"
+        />
+        <PrimaryKpi
+          label="Mean Power Density"
+          value={output ? `${output.meanPowerDensity.toFixed(5)} W/mm²` : '—'}
+          sub={output ? `ROI ${output.roiAreaMm2.toFixed(1)} mm² · radiometric` : undefined}
+          testId="kpi-output-density"
+        />
+      </div>
+
+      {!result && (
+        <div className="chart-empty">시뮬레이션을 실행하면 Surface Output 결과가 생성됩니다.</div>
+      )}
+
+      {output && (
+        <div className="card optical-accounting" data-testid="output-accounting">
+          <div className="card-head">
+            <span>Output Surface Accounting — 6 항목</span>
+            <em> · TIR은 출광량이 아니며 재입광은 중복 산입하지 않습니다 (WP-05 §5.2)</em>
+          </div>
+          <div className="accounting-grid">
+            <span>Incident at Top</span><strong>{power(surface?.incident ?? 0)}</strong>
+            <span>Fresnel Reflected (TIR 포함)</span><strong>{power(surface?.fresnelReflected ?? 0)}</strong>
+            <span>Transmitted</span><strong>{power(surface?.transmitted ?? 0)}</strong>
+            <span>Re-entered (제외)</span><strong>{power(surface?.reEntered ?? 0)}</strong>
+            <span>Net Surface Output</span><strong>{power(surface?.netOutput ?? 0)}</strong>
+            <span>Final Escaped</span><strong>{power(surface?.finalEscaped ?? 0)}</strong>
+            <span>End-face Leakage</span><strong>{power(output.endFaceLeakage)}</strong>
+            <span>Pattern Absorption</span><strong>{power(output.patternAbsorption)}</strong>
+          </div>
+          <div className="mini-note">
+            Pattern interactions {output.patternInteractions.toLocaleString()} · Output CV{' '}
+            {output.outputCv.toFixed(3)} · Hot spot {output.hotSpotRatio.toFixed(2)} · Conservation{' '}
+            {(output.energyConservationRelError * 100).toExponential(2)} %
+            {Math.abs(output.estimatorAdjustmentPower) > 0
+              ? ` · MC weight ${output.estimatorAdjustmentPower.toExponential(2)} W`
+              : ''}{' '}
+            · Power density only, not luminance
+          </div>
+        </div>
+      )}
+
+      <div className="analysis-grid">
+        <div className="chart-cell heatmap-cell">
+          {grid ? (
+            <DetectorHeatmap grid={grid} range={grid.colorRange} testId="output-heatmap" />
+          ) : (
+            <div className="chart-empty">Output XY Detector 결과가 없습니다.</div>
+          )}
+        </div>
+        <div className="chart-cell">
+          <LineChart
+            title="X-direction Output Profile (ROI)"
+            series={[
+              { label: 'Output power per X (W)', color: colors.accent, points: outputX },
+            ]}
+            xLabel="X (mm)"
+            yLabel="W"
+            testId="output-profile-x"
+          />
+        </div>
+        <div className="chart-cell">
+          <LineChart
+            title="Y-direction Output Profile (LED pitch)"
+            series={[
+              { label: 'Output power per Y (W)', color: colors.accent2, points: outputY },
+            ]}
+            xLabel="Y (mm)"
+            yLabel="W"
+            testId="output-profile-y"
+          />
+        </div>
+        <div className="chart-cell">
+          <LineChart
+            title="Angular Distribution H / V"
+            series={
+              angular
+                ? [
+                    {
+                      label: 'H (LED pitch)',
+                      color: colors.accent,
+                      points: angular.h.map((a, i) => ({ x: a, y: angular.countsH[i] })),
+                    },
+                    {
+                      label: 'V (thickness)',
+                      color: colors.accent2,
+                      points: angular.v.map((a, i) => ({ x: a, y: angular.countsV[i] })),
+                    },
+                  ]
+                : []
+            }
+            xLabel="deg"
+            yLabel="rays"
+            testId="output-angular"
+          />
+        </div>
+        <div className="chart-cell">
+          <LineChart
+            title="Extraction Probability Map (X 평균/최대)"
+            series={[
+              { label: 'P mean', color: colors.accent3, points: patternX.map((x, i) => ({ x, y: patternMean[i] })) },
+              { label: 'P max', color: colors.warn, points: patternX.map((x, i) => ({ x, y: patternMax[i] })) },
+            ]}
+            xLabel="X (mm)"
+            yLabel="P_ext"
+            yDomain={[0, 1]}
+            testId="output-pattern-map"
+          />
+        </div>
+        <div className="chart-cell">
+          <LineChart
+            title="Internal Guided Power vs X"
+            series={[
+              {
+                label: 'Guided power',
+                color: colors.warn,
+                points: series.map((p) => ({ x: p.x, y: p.guidedPower })),
+              },
+            ]}
+            xLabel="X (mm)"
+            yLabel="W"
+            testId="output-guided-x"
+          />
+        </div>
+        <div className="chart-cell">
+          <BarChart title="Output Power per X-region" items={regions} unit=" W" testId="output-regions" />
+        </div>
+        <div className="chart-cell">
+          <EnergyBudgetChart result={result} testId="output-energy-budget" />
+        </div>
+        <div className="chart-cell">
+          <LineChart
+            title="Internal Guided Power vs X"
+            series={[
+              {
+                label: 'Guided power (W)',
+                color: colors.warn,
+                points: series.map((p) => ({ x: p.x, y: p.guidedPower })),
+              },
+            ]}
+            xLabel="X (mm)"
+            yLabel="W"
+            testId="output-guided-internal"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function cellCentreOf(grid: DetectorGrid, iu: number, iv: number): { u: number; v: number } {
+  const u = grid.uMin + ((iu + 0.5) / grid.nu) * (grid.uMax - grid.uMin);
+  const v = grid.vMin + ((iv + 0.5) / grid.nv) * (grid.vMax - grid.vMin);
+  return { u, v };
 }
 
 function densityMax(grid: DetectorGrid): number {
@@ -706,8 +1020,12 @@ function EnergyBudgetChart({ result, testId }: { result: TraceResult | null; tes
       <BarChart title="Optical Energy Budget" items={items} unit=" W" testId={testId} />
       {e && (
         <div className="mini-note">
-          Initial {e.initial.toFixed(3)} W · Balance {((e.balanceError / total) * 100).toExponential(2)} % ·
-          Power density only, not luminance
+          Initial {e.initial.toFixed(3)} W · Conservation{' '}
+          {((e.conservationError / total) * 100).toExponential(2)} %
+          {e.estimator && Math.abs(e.estimator.netAdjustment) > 0
+            ? ` · MC weight (RR) ${e.estimator.netAdjustment.toExponential(2)} W`
+            : ''}{' '}
+          · Power density only, not luminance
         </div>
       )}
     </div>

@@ -1,3 +1,35 @@
+# Release Notes — LUMINÉA R2.1.0-poc.1
+
+**Release date**: 2026-12-04
+**Branch**: `feat/r21-extraction-optics`
+**Base**: `fix/r2-poc-geometry-performance` @ `de69745a431b06ecd97b451a67b02f27812ac5bf` (PR #3)
+**Work Order**: WO-R21-EXTRACTION-QA
+**Engine**: GEISLI Engine v2.1
+**Status**: PoC — PO UAT 대기. `main` 머지·정식 배포 금지(License Gate HOLD)
+
+## Highlights
+
+- **Extraction Pattern** — LGP 하부면의 Dot/Printed/Laser 패턴을 등가 광학 물성으로 모델링.
+  None · Uniform · Linear · Nonlinear(γ) · Segmented · Custom CSV Map, Scattering Lambertian/Directional/Mixed,
+  확률 1회 샘플링(가중치 중복 없음), Absorptance 회계, Shading Area 제외, Surface-local 좌표.
+- **Output Optical Detector & Surface Output Analysis** — 상부면 6항 회계(Incident · Fresnel Reflected ·
+  Transmitted · Re-entered · Net Output · Final Escaped), KPI 8종(Output η, Extraction η, Uniformity,
+  Mean Power Density, CV, Hot Spot, End-face Leakage, Pattern Absorption), Heatmap · X/Y · Angular ·
+  Pattern Map · Guided Power · X-region · Energy Budget 차트.
+- **Interactive Output Detector** — LGP 상부 Air 영역의 `output-xy` Detector, 실제 Drag로 Z 이동,
+  Preview → Exact cache 재계측(2,000/2,000 rays) / Full-resolution 자동.
+- **Pattern Sweep** — 확률·γ·Pattern X·Absorptance 변수, Output η/U 목적, Min Output η/Power 제약,
+  1D/2D, 유효성 미확보 Case Ranking 제외, CSV.
+- **CP5 에너지 수지 교정** — Fast MC Russian Roulette 가중치를 원장에 기록해
+  `initial + gained − killed − accounted = 0`(1e−14~1e−12) 항등식 확보. Sweep 유효성 오판(정상 Case 탈락)도 교정.
+- **성능** — Extraction ON 2,000 **165 ms** / 10,000 **454 ms** / 100,000 **4,541 ms** (목표 500/2,000/10,000 ms).
+  Detector preview 0.9~2.1 ms, Pattern preview 7.6~14 ms.
+- **검증** — 단위 **231/231**, Browser UAT **53/53**(`/PKPilot0022/` subpath, Chromium), 외부 요청 0, console 0.
+- 문서: [`R21-FINAL-QA.md`](R21-FINAL-QA.md) · [`R21-CP5-ENERGY-BALANCE.md`](R21-CP5-ENERGY-BALANCE.md) ·
+  [`R21-CP1-CP4.md`](R21-CP1-CP4.md) · [`R21-PERFORMANCE.md`](R21-PERFORMANCE.md) · [`R21-QA-02-05.md`](R21-QA-02-05.md)
+
+---
+
 # Release Notes — LUMINÉA R2.0.0-poc.2
 
 **Release date**: 2026-12-04

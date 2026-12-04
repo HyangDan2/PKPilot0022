@@ -46,6 +46,7 @@ function boxMesh(size: V, centre: V): TriangleMesh {
       const len = Math.hypot(n.x, n.y, n.z) || 1;
       n = { x: n.x / len, y: n.y / len, z: n.z / len };
       if (n.x * face.normal.x + n.y * face.normal.y + n.z * face.normal.z < 0) n = { x: -n.x, y: -n.y, z: -n.z };
+      // Hybrid BVH contract: one normal / one faceId per triangle.
       for (const p of tri) positions.push(p.x, p.y, p.z);
       normals.push(n.x, n.y, n.z);
       faceIds.push(index);

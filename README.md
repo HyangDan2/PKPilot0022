@@ -4,20 +4,42 @@
 
 LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이션 워크벤치입니다. Edge-lit BLU의
 협소한 LED 차폐영역(Shading Area)에서 발생하는 입광과 광혼합을 정량적으로 해석하기 위해
-**GEISLI Engine v2.0**을 사용합니다.
+**GEISLI Engine v2.1**을 사용합니다.
 
 | Item | Value |
 | --- | --- |
 | Project ID | PKPilot0022 |
-| Engine | GEISLI Engine v2.0 |
-| Release (this branch) | **R2.0.0-poc.2** — WO-R2-POC-CORRECTION (base `feat/r2-poc-cad` @ `0a4eab2`) |
-| Branch | `fix/r2-poc-geometry-performance` |
+| Engine | GEISLI Engine v2.1 |
+| Release (this branch) | **R2.1.0-poc.1** — WO-R21-EXTRACTION-QA (base `fix/r2-poc-geometry-performance` @ `de69745`) |
+| Branch | `feat/r21-extraction-optics` |
 | Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest · OpenCascade WASM |
 | Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`, 외부 요청 0건) |
 
 ---
 
-## R2.0.0-poc.2 — Geometry Unification & Simulation Acceleration (this branch)
+## R2.1.0-poc.1 — LGP Extraction Pattern & Surface Output (this branch)
+
+| 항목 | 결과 |
+| --- | --- |
+| Extraction Pattern | None · Uniform · Linear · Nonlinear(γ) · Segmented · Custom CSV Map (Bottom Surface 광학 물성, Dot CAD 생성 없음) |
+| Scattering | Lambertian(기본) · Directional · Mixed, Pattern Absorptance, Shading Area 제외 |
+| Pattern UI | Object Tree → Bottom Surface · Extraction Pattern, Basic/Advanced, 3D 시각화 None/Dot/Heatmap |
+| Output Detector | `output-xy` (LGP 상부 Air 0.1 mm, 60×60), 실제 Drag Z 이동 · Exact cache 재계측 |
+| Surface Output | 6항 회계 + KPI 8종 + 차트 9종, TIR은 출광 아님 · 재입광 중복 없음 |
+| Sweep | 확률·γ·Pattern X·Absorptance, Output η/U 목적, Min Output η/Power 제약, 유효성 미확보 제외 |
+| 성능 (Extraction ON) | 2,000 rays **165 ms** · 10,000 **454 ms** · 100,000 **4,541 ms** (목표 500/2,000/10,000 ms) |
+| 에너지 보존 | `initial + RR gained − RR killed − accounted = 0` (1e−14~1e−12) — CP5 교정 |
+| 검증 | 단위 **231/231** · Browser UAT **53/53** (`/PKPilot0022/` subpath) · 외부 요청 0 · console 0 |
+
+최종 QA: [`docs/R21-FINAL-QA.md`](docs/R21-FINAL-QA.md) ·
+에너지 수지: [`docs/R21-CP5-ENERGY-BALANCE.md`](docs/R21-CP5-ENERGY-BALANCE.md) ·
+CP1~CP4: [`docs/R21-CP1-CP4.md`](docs/R21-CP1-CP4.md) ·
+성능: [`docs/R21-PERFORMANCE.md`](docs/R21-PERFORMANCE.md) ·
+QA-02/05: [`docs/R21-QA-02-05.md`](docs/R21-QA-02-05.md)
+
+---
+
+## R2.0.0-poc.2 — Geometry Unification & Simulation Acceleration
 
 | 항목 | 결과 |
 | --- | --- |

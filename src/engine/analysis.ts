@@ -32,7 +32,7 @@ import { cellCentre, detectorPower, primaryGrid } from './detector';
 import type { DetectionResult, DetectorGrid } from './detector';
 import { confidenceThresholds } from './project';
 import type { ConfidenceThresholds, ProjectFile } from './project';
-import type { TraceResult } from './types';
+import type { ExtractionAccounting, OutputSurfaceAccounting, TraceResult } from './types';
 
 export type ConfidenceLevel = 'high' | 'medium' | 'insufficient' | 'no-power';
 
@@ -353,6 +353,12 @@ export interface KpiReport {
   terminated: number;
   energyBalanceError: number;
   energyBalanceRelError: number;
+  /** R2.1 CP5 — RR weight adjustment carried by the buckets (W, gained − killed). */
+  estimatorAdjustmentPower: number;
+  /** R2.1 CP5 — initial + adjustment − accounted (W); the physics check. */
+  energyConservationError: number;
+  /** R2.1 CP5 — energyConservationError / initial. */
+  energyConservationRelError: number;
 }
 
 /** Cell values of a detector grid under its crossing mode, W/mm². */
@@ -681,6 +687,9 @@ export function computeKpi(result: TraceResult, project: ProjectFile): KpiReport
     terminated: energy.terminated,
     energyBalanceError: energy.balanceError,
     energyBalanceRelError: energy.relativeError,
+    estimatorAdjustmentPower: energy.estimator?.netAdjustment ?? 0,
+    energyConservationError: energy.conservationError,
+    energyConservationRelError: energy.conservationRelError,
   };
 }
 
@@ -713,6 +722,222 @@ export function profileAlongV(grid: DetectorGrid): { values: Float32Array; centr
     centres[iv] = grid.vMin + ((iv + 0.5) / grid.nv) * (grid.vMax - grid.vMin);
   }
   return { values, centres };
+}
+
+/**
+ * R2.1 CP3 — Surface Output KPI block (WP-06 §6.3).
+ *
+ * Efficiency numerators/denominators are explicit:
+ *   Output Efficiency     = net top-surface output / LED input power
+ *   Extraction Efficiency = net top-surface output / first-entry coupled power
+ * Residual power and cumulative transmitted power are never mixed.
+ */
+export interface OutputKpiReport {
+  inputPower: number;
+  coupledPower: number;
+  surface: OutputSurfaceAccounting | null;
+  extraction: ExtractionAccounting | null;
+  /** Net Surface Output Power (transmitted − re-entered), W. */
+  netOutputPower: number;
+  /** Power that finally left the assembly through the top face, W. */
+  finalEscapedPower: number;
+  outputEfficiency: number;
+  extractionEfficiency: number;
+  uniformity: UniformityStats | null;
+  /** Y-column (LED pitch) uniformity of the ROI-integrated output — BLU metric. */
+  columnUniformity: UniformityStats | null;
+  meanPowerDensity: number;
+  outputCv: number;
+  hotSpotRatio: number;
+  /** Power that finally left the assembly through the LGP end face, W. */
+  endFaceLeakage: number;
+  /** Power absorbed by the extraction pattern itself, W. */
+  patternAbsorption: number;
+  patternInteractions: number;
+  outputGrid: DetectorGrid | null;
+  roiAreaMm2: number;
+  roi: { x0: number; x1: number };
+  rayCount: number;
+  energyBalanceRelError: number;
+  /** R2.1 CP5 — RR weight adjustment / conservation error (see analysis KPI). */
+  estimatorAdjustmentPower: number;
+  energyConservationRelError: number;
+}
+
+/** The output measurement plane of a run (Output XY detector, else xy-surface). */
+export function outputDetectorGrid(detection: DetectionResult): DetectorGrid | null {
+  return (
+    detection.detectors.find((d) => d.type === 'output-xy') ??
+    detection.detectors.find((d) => d.type === 'xy-surface') ??
+    detection.detectors.find((d) => d.uAxis === 0 && d.vAxis === 1 && d.axis === 2) ??
+    null
+  );
+}
+
+/** Surface-output statistics (heatmap grid over the ROI, zero bins included). */
+export function outputUniformityStats(
+  grid: DetectorGrid,
+  project: ProjectFile,
+): UniformityStats | null {
+  if (!grid || grid.nu < 1 || grid.nv < 1) return null;
+  const thresholds = confidenceThresholds(project);
+  const x0 = project.analysis.roiStartX;
+  const x1 = project.analysis.roiEndX;
+  const powers: number[] = [];
+  const counts: number[] = [];
+  for (let iv = 0; iv < grid.nv; iv++) {
+    for (let iu = 0; iu < grid.nu; iu++) {
+      const cell = iv * grid.nu + iu;
+      const { u } = cellCentre(grid, iu, iv);
+      if (u < x0 - 1e-9 || u > x1 + 1e-9) continue;
+      const value =
+        grid.crossings === 'forward'
+          ? grid.forward[cell]
+          : grid.crossings === 'backward'
+            ? grid.backward[cell]
+            : Math.max(0, grid.forward[cell] - grid.backward[cell]);
+      powers.push(value);
+      counts.push(grid.count[cell]);
+    }
+  }
+  if (powers.length === 0) return null;
+  return uniformityOfBins(powers, counts, thresholds, 'cell-2d');
+}
+
+/**
+ * Y-column uniformity of the output over the ROI (integrate X, compare Y).
+ *
+ * A 2-D min/max over a fine grid is dominated by zero bins at PoC ray counts, so
+ * the design-facing BLU figure is also reported as the LED-pitch profile with
+ * every column entering the statistics.
+ */
+export function outputColumnUniformity(
+  grid: DetectorGrid,
+  project: ProjectFile,
+): UniformityStats | null {
+  if (!grid || grid.nv < 2) return null;
+  const thresholds = confidenceThresholds(project);
+  const x0 = project.analysis.roiStartX;
+  const x1 = project.analysis.roiEndX;
+  const powers: number[] = [];
+  const counts: number[] = [];
+  for (let iv = 0; iv < grid.nv; iv++) {
+    let value = 0;
+    let count = 0;
+    let cells = 0;
+    for (let iu = 0; iu < grid.nu; iu++) {
+      const { u } = cellCentre(grid, iu, iv);
+      if (u < x0 - 1e-9 || u > x1 + 1e-9) continue;
+      const cell = iv * grid.nu + iu;
+      const cellValue =
+        grid.crossings === 'backward'
+          ? grid.backward[cell]
+          : grid.crossings === 'net'
+            ? Math.max(0, grid.forward[cell] - grid.backward[cell])
+            : grid.forward[cell];
+      value += cellValue;
+      count += grid.count[cell];
+      cells++;
+    }
+    if (cells === 0) continue;
+    powers.push(value / cells);
+    counts.push(count);
+  }
+  if (powers.length === 0) return null;
+  return uniformityOfBins(powers, counts, thresholds, 'y-column');
+}
+
+/** Total Surface Output KPI report for one trace result. */
+export function computeOutputKpi(result: TraceResult, project: ProjectFile): OutputKpiReport {
+  const energy = result.energy;
+  const surface = energy.output ?? null;
+  const extraction = energy.extraction ?? null;
+  const grid = outputDetectorGrid(result.detection);
+  const netOutput = surface ? surface.netOutput : energy.topLeakage;
+  const uniformity = grid ? outputUniformityStats(grid, project) : null;
+  const columnUniformity = grid ? outputColumnUniformity(grid, project) : null;
+  const input = energy.initial;
+  const coupled = energy.coupledPower;
+  const roi = { x0: project.analysis.roiStartX, x1: project.analysis.roiEndX };
+  let roiPower = 0;
+  let roiArea = 0;
+  if (grid) {
+    for (let iv = 0; iv < grid.nv; iv++) {
+      for (let iu = 0; iu < grid.nu; iu++) {
+        const cell = iv * grid.nu + iu;
+        const { u } = cellCentre(grid, iu, iv);
+        if (u < roi.x0 - 1e-9 || u > roi.x1 + 1e-9) continue;
+        const value =
+          grid.crossings === 'forward'
+            ? grid.forward[cell]
+            : grid.crossings === 'backward'
+              ? grid.backward[cell]
+              : Math.max(0, grid.forward[cell] - grid.backward[cell]);
+        roiPower += value;
+        roiArea += grid.cellArea;
+      }
+    }
+  }
+  return {
+    inputPower: input,
+    coupledPower: coupled,
+    surface,
+    extraction,
+    netOutputPower: netOutput,
+    finalEscapedPower: surface ? surface.finalEscaped : energy.topLeakage,
+    outputEfficiency: input > 0 ? netOutput / input : 0,
+    extractionEfficiency: coupled > 0 ? netOutput / coupled : 0,
+    uniformity,
+    columnUniformity,
+    meanPowerDensity: roiArea > 0 ? roiPower / roiArea : 0,
+    outputCv: uniformity?.cv ?? 0,
+    hotSpotRatio: uniformity?.hotSpot ?? 0,
+    endFaceLeakage: energy.endFaceLeakage ?? energy.sideLeakage,
+    patternAbsorption: extraction?.absorbedPower ?? 0,
+    patternInteractions: extraction?.patternInteractions ?? 0,
+    outputGrid: grid,
+    roiAreaMm2: roiArea,
+    roi,
+    rayCount: result.summary.rays,
+    energyBalanceRelError: energy.relativeError,
+    estimatorAdjustmentPower: energy.estimator?.netAdjustment ?? 0,
+    energyConservationRelError: energy.conservationRelError,
+  };
+}
+
+/**
+ * R2.1 CP3 — H/V angular distribution of the light that leaves through the top
+ * face (air segments after a top-face transmission), 2° bins.
+ *
+ * H = atan2(dy, dx) (LED pitch plane), V = asin(dz) (thickness plane). Only
+ * segments in air are counted, so internal TIR paths never appear as output.
+ */
+export function angularDistributionHV(
+  result: TraceResult,
+  binDeg = 4,
+): { h: number[]; v: number[]; countsH: number[]; countsV: number[] } {
+  const buffer = result.buffer;
+  const bins = Math.ceil(180 / binDeg) + 1;
+  const countsH = new Array<number>(bins).fill(0);
+  const countsV = new Array<number>(bins).fill(0);
+  const p = buffer.positions;
+  for (let i = 0; i < buffer.count; i++) {
+    if (buffer.medium[i] !== 0) continue;
+    if (buffer.surfaceId[i] !== 3) continue; // top-face exit leg only
+    const o = i * 6;
+    const dx = p[o + 3] - p[o];
+    const dy = p[o + 4] - p[o + 1];
+    const dz = p[o + 5] - p[o + 2];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    const h = (Math.atan2(dy / l, dx / l) * 180) / Math.PI + 90; // 0…180
+    const v = (Math.asin(Math.max(-1, Math.min(1, dz / l))) * 180) / Math.PI + 90; // 0…180
+    const ih = Math.min(bins - 1, Math.max(0, Math.floor(h / binDeg)));
+    const iv = Math.min(bins - 1, Math.max(0, Math.floor(v / binDeg)));
+    countsH[ih] += 1;
+    countsV[iv] += 1;
+  }
+  const angles = countsH.map((_, i) => i * binDeg - 90);
+  return { h: angles, v: angles, countsH, countsV };
 }
 
 /** Emission-angle histogram of the rendered ray buffer (degrees, 2° bins). */

@@ -1,8 +1,8 @@
 {
   "name": "pkpilot0022-luminea",
   "private": true,
-  "version": "2.0.0-poc.2",
-  "description": "LUMINÉA — 3D Optical Simulation Workbench, powered by GEISLI Engine v2.0",
+  "version": "2.1.0-poc.1",
+  "description": "LUMINÉA — 3D Optical Simulation Workbench with LGP Extraction Pattern & Surface Output analysis, powered by GEISLI Engine v2.1",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,8 @@
     "bench": "vite-node scripts/benchmark.ts",
     "e2e": "python3 scripts/e2e.py",
     "qa:rc2": "python3 scripts/rc2-qa.py",
-    "report:rc2": "vite-node scripts/rc2-report.ts"
+    "report:rc2": "vite-node scripts/rc2-report.ts",
+    "qa:r21": "vite-node scripts/r21-qa.ts"
   },
   "//": "Static-only: no runtime server, no external API. Playwright is installed in the host environment.",
   "dependencies": {

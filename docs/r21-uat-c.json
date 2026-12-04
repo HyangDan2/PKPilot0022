@@ -1,0 +1,133 @@
+{
+  "stage": "c",
+  "generatedAt": "2026-12-04T23:45:37",
+  "url": "/PKPilot0022/",
+  "metrics": {
+    "fps_idle_ceiling": 9.8,
+    "interaction_latency": {
+      "medianMs": 115.79999999888241,
+      "p90Ms": 126.80000000074506,
+      "longTasks": 13,
+      "longestTaskMs": 357
+    },
+    "fps_after_2k": 9.5,
+    "js_heap_mb": 65,
+    "fps_after_stress": 9.7
+  },
+  "checks": [
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 production build boots from the /PKPilot0022/ subpath",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 CAD Kernel tessellation is the rendered geometry",
+      "detail": "data-mesh-source=kernel"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 the demo opens as Entrance Shielded BLU",
+      "detail": "Default Demo — Entrance Shielded BLU (R2.1)"
+    },
+    {
+      "uat": "PERF",
+      "status": "PASS",
+      "name": "PERF no UI freeze while dragging (longest task under 500 ms)",
+      "detail": "13 tasks, longest 357 ms (one software-rasterized frame ≈ 93 ms)"
+    },
+    {
+      "uat": "PERF",
+      "status": "PASS",
+      "name": "PERF pointer → next frame latency stays within 3 software-rendered frames",
+      "detail": "median 115.8 ms · p90 126.8 ms (idle frame 102 ms)"
+    },
+    {
+      "uat": "PERF",
+      "status": "PASS",
+      "name": "PERF frame rate is limited by the software rasterizer, not the simulation",
+      "detail": "idle 9.8 FPS → 2,000 rays 9.5 FPS"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 the project bundle (.luminea.zip) exports",
+      "detail": "Default_Demo_Entrance_Shielded_BLU_R2.1_.luminea.zip · 225,443 B"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 the project resets to the demo pattern",
+      "detail": "linear"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 importing the bundle restores the pattern (Uniform 18 %)",
+      "detail": "type=uniform p=18"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 the restored project reproduces the same output at the same seed",
+      "detail": "29.65 % → 29.65 %"
+    },
+    {
+      "uat": "UAT-09",
+      "status": "PASS",
+      "name": "UAT-09 consecutive simulations run without a reload",
+      "detail": "2 runs"
+    },
+    {
+      "uat": "UAT-09",
+      "status": "PASS",
+      "name": "UAT-09 Run / Cancel returns the app to a usable state",
+      "detail": "취소됨 · 75,000 rays 완료 | Coupling | 92.20 % | Uniformity · edge | 2.8 % | Uniformity · ROI end | 40.1 % | Mixing Distance "
+    },
+    {
+      "uat": "UAT-09",
+      "status": "PASS",
+      "name": "UAT-09 rapid pattern changes mark the result STALE instead of showing it as current",
+      "detail": "STALE=True"
+    },
+    {
+      "uat": "MOBILE",
+      "status": "PASS",
+      "name": "MOBILE the workbench renders at 390 × 844",
+      "detail": "mobile-tree=1"
+    },
+    {
+      "uat": "UAT-10",
+      "status": "PASS",
+      "name": "UAT-10 the bundle stores the pattern as an optical property, not as geometry",
+      "detail": "entries=['project.json', 'assembly.step', 'manifest.json'] pattern=uniform p=0.18"
+    },
+    {
+      "uat": "UAT-10",
+      "status": "PASS",
+      "name": "UAT-10 the assembly STEP export carries the solid only (no pattern geometry)",
+      "detail": "Default_Demo_Entrance_Shielded_BLU_R2.1_-assembly.step · 203,348 chars"
+    },
+    {
+      "uat": "UAT-10",
+      "status": "PASS",
+      "name": "UAT-10 zero external network requests (static-only deployment)",
+      "detail": "['127.0.0.1:49303']"
+    },
+    {
+      "uat": "UAT-08~10",
+      "status": "PASS",
+      "name": "UAT-08~10 no page/console errors",
+      "detail": "[]"
+    }
+  ],
+  "consoleErrors": [],
+  "hosts": [
+    "127.0.0.1:49303"
+  ],
+  "passed": 18,
+  "failed": 0
+}
