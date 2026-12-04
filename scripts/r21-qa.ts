@@ -14,6 +14,8 @@ import { createEmissionPlan } from '../src/engine/emission';
 import { createExtractionConfig, type ExtractionPatternType } from '../src/engine/extraction';
 import { applyBluPreset, createDemoProject, ensureOutputDetector } from '../src/engine/presets';
 import type { ProjectFile } from '../src/engine/project';
+import { rankSweep, runSweep } from '../src/engine/sweep';
+import type { SweepCaseResult } from '../src/engine/sweep';
 import { traceRays } from '../src/engine/tracer';
 
 const QUICK = process.argv.includes('--quick');
@@ -40,7 +42,14 @@ interface Row {
   finalEscape: number;
   extractionEff: number | null;
   patternInteractions: number;
+  /** R2.1 CP5 — raw ledger difference (includes the RR weight adjustment). */
   balanceRel: number;
+  /** R2.1 CP5 — physics check: initial + RR gained − killed − accounted. */
+  conservationRel: number;
+  /** R2.1 CP5 — Russian Roulette weight the buckets carry (W). */
+  rrAdjustment: number;
+  rrKills: number;
+  rrSurvivals: number;
 }
 
 const baseDemo = (): ProjectFile => {
@@ -114,6 +123,10 @@ function runCase(
     extractionEff: output.extractionEfficiency,
     patternInteractions: output.patternInteractions,
     balanceRel: result.energy.relativeError,
+    conservationRel: result.energy.conservationRelError,
+    rrAdjustment: result.energy.estimator?.netAdjustment ?? 0,
+    rrKills: result.energy.estimator?.rrKilled ?? 0,
+    rrSurvivals: result.energy.estimator?.rrSurvived ?? 0,
   };
 }
 
@@ -239,33 +252,95 @@ if (!QUICK) {
   }, 100000));
 }
 
+// ---------------------------- QA-05 Experiment D — Best Case (10k, constraint)
+//
+// A sweep is only meaningful if the Best Case is a case a designer would accept:
+// the constraints (minimum Output Efficiency + minimum uniformity) must remove
+// the "dark but uniform" answer, and insufficient-sampling cases must never be
+// ranked. 10,000 rays per case is the smallest size where the ROI-end and
+// output-column confidence reaches `high` in this demo, so this experiment runs
+// a 4-case 1D sweep at that size.
+const expD: Array<Record<string, unknown>> = [];
+if (!QUICK) {
+  const project = baseDemo();
+  project.simulation.rayCount = 10000;
+  const config = {
+    axes: [{ param: 'endProb' as const, start: 10, end: 40, step: 10 }],
+    rayCount: 10000,
+    seed: 20261202,
+    objective: 'outputEfficiency' as const,
+    constraints: { minUniformity: 0, maxMixingMm: null, minOutputEfficiency: 0.15, minOutputPower: 0.5 },
+  };
+  const result = runSweep(project, config);
+  rankSweep(result);
+  const best = result.bestIndex != null ? result.cases.find((c) => c.index === result.bestIndex) : null;
+  for (const c of result.cases) {
+    expD.push({
+      case: `End probability ${c.a} %`,
+      rays: config.rayCount,
+      outputEfficiency: c.output?.outputEfficiency ?? null,
+      netOutputPower: c.output?.netOutputPower ?? null,
+      columnUniformity: c.output?.columnUniformity?.uniformity ?? null,
+      confidence: c.output?.columnUniformity?.confidence.level ?? 'n/a',
+      validity: c.validity,
+      feasible: c.feasible,
+      rank: c.rank,
+      score: c.score,
+      conservationRel: c.kpi.energyConservationRelError,
+      best: result.bestIndex === c.index,
+    });
+  }
+  void best;
+  console.log('Experiment D rows', JSON.stringify(expD, null, 2));
+}
+
 // ------------------------------------------------------------------- report
 const table = (title: string, list: Row[]): string => {
   const head =
-    '| Case | Serration | Pattern | Rays | Worker ms | Coupling | Shading-edge U | ROI-end U | Mixing | Output η | Output U (2D) | Output U (Y column) | U confidence | Mean W/mm² | End-face leak (W) | Pattern abs (W) | Final escape (W) | Balance |';
+    '| Case | Serration | Pattern | Rays | Worker ms | Coupling | Shading-edge U | ROI-end U | Mixing | Output η | Output U (2D) | Output U (Y column) | U confidence | Mean W/mm² | End-face leak (W) | Pattern abs (W) | Final escape (W) | Conservation | RR adj (W) | RR kills/survivals |';
   const sep =
-    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
+    '|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|';
   const body = list
     .map((r) =>
       `| ${r.case} | ${r.serration} | ${r.extraction} | ${r.rays.toLocaleString()} | ${r.workerMs.toFixed(0)} | ${pct(r.coupling)} | ${pct(r.shadingEdgeU, 1)} | ${pct(r.roiEndU, 1)} | ${
         r.mixingMm == null ? r.mixingStatus : `${r.mixingMm.toFixed(2)} mm`
-      } | ${pct(r.outputEff)} | ${pct(r.outputU, 1)} | ${pct(r.outputColumnU, 1)} | ${r.outputColumnConfidence} | ${num(r.meanDensity, 5)} | ${num(r.endFaceLeak, 4)} | ${num(r.patternAbsorption, 4)} | ${num(r.finalEscape, 4)} | ${r.balanceRel.toExponential(1)} |`,
+      } | ${pct(r.outputEff)} | ${pct(r.outputU, 1)} | ${pct(r.outputColumnU, 1)} | ${r.outputColumnConfidence} | ${num(r.meanDensity, 5)} | ${num(r.endFaceLeak, 4)} | ${num(r.patternAbsorption, 4)} | ${num(r.finalEscape, 4)} | ${r.conservationRel.toExponential(1)} | ${r.rrAdjustment.toExponential(1)} | ${r.rrKills}/${r.rrSurvivals} |`,
     )
     .join('\n');
   return `### ${title}\n\n${head}\n${sep}\n${body}\n`;
 };
 
 const md = [
-  '# LUMINÉA R2.1 (CP1~CP4) — QA-02 / QA-05 실행 결과',
+  '# LUMINÉA R2.1 (CP1~CP6) — QA-02 / QA-05 실행 결과',
   '',
   `- 실행: scripts/r21-qa.ts · 엔진 GEISLI v2.1 · solver Fast Monte Carlo`,
   '- 공통 조건: LGP 30 × 30 × 1.5 mm, PMMA n 1.49, LED 5개 / pitch 5 mm / 2 × 1 mm, Shading 2 mm, Reflector 98 %, Entrance Shielded BLU, Output XY Detector (top air 0.1 mm)',
   '- 단위: W / W/mm² / % (radiometric, 휘도 아님)',
+  '- CP5 교정 반영: Conservation은 Russian Roulette 가중치를 회계한 물리 수지(`initial + gained − killed − accounted`), RR adj는 그 가중치(W)입니다.',
   '',
   table('QA-02 — Pattern Functional Verification (REF-A … REF-G)', rows),
   ...(expA.length ? [table('QA-05 Experiment A — Optical Mixing', expA)] : []),
   table('QA-05 Experiment B — Extraction Distribution', expB),
   ...(expC.length ? [table('QA-05 Experiment C — Integrated BLU', expC)] : []),
+  ...(expD.length
+    ? [
+        '### QA-05 Experiment D — Best Case under constraints (10,000 rays / case)',
+        '',
+        'Objective `Output Efficiency`, constraint `Min Output Efficiency 15 %` · `Min Output Power 0.5 W`.',
+        '',
+        '| Case | Output η | Net output (W) | Y-column U | Confidence | Validity | Feasible | Rank | Best | Conservation |',
+        '| --- | ---: | ---: | ---: | --- | --- | --- | ---: | --- | ---: |',
+        ...expD.map((r) =>
+          `| ${r.case} | ${pct(r.outputEfficiency as number)} | ${num(r.netOutputPower as number, 4)} | ${pct(
+            r.columnUniformity as number,
+            1,
+          )} | ${r.confidence} | ${r.validity} | ${r.feasible ? 'YES' : 'no'} | ${r.rank} | ${
+            r.best ? '**BEST**' : ''
+          } | ${(r.conservationRel as number).toExponential(1)} |`,
+        ),
+        '',
+      ]
+    : []),
   '',
   '> PoC 설계 실험 결과이며 실제 제품 성능 검증이 아니다.',
   '',
@@ -273,5 +348,8 @@ const md = [
 
 mkdirSync('docs', { recursive: true });
 writeFileSync('docs/R21-QA-02-05.md', md);
-writeFileSync('docs/r21-qa.json', JSON.stringify({ qa02: rows, experimentA: expA, experimentB: expB, experimentC: expC }, null, 2));
+writeFileSync(
+  'docs/r21-qa.json',
+  JSON.stringify({ qa02: rows, experimentA: expA, experimentB: expB, experimentC: expC, experimentD: expD }, null, 2),
+);
 console.log(md);

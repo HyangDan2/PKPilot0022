@@ -353,6 +353,12 @@ export interface KpiReport {
   terminated: number;
   energyBalanceError: number;
   energyBalanceRelError: number;
+  /** R2.1 CP5 — RR weight adjustment carried by the buckets (W, gained − killed). */
+  estimatorAdjustmentPower: number;
+  /** R2.1 CP5 — initial + adjustment − accounted (W); the physics check. */
+  energyConservationError: number;
+  /** R2.1 CP5 — energyConservationError / initial. */
+  energyConservationRelError: number;
 }
 
 /** Cell values of a detector grid under its crossing mode, W/mm². */
@@ -681,6 +687,9 @@ export function computeKpi(result: TraceResult, project: ProjectFile): KpiReport
     terminated: energy.terminated,
     energyBalanceError: energy.balanceError,
     energyBalanceRelError: energy.relativeError,
+    estimatorAdjustmentPower: energy.estimator?.netAdjustment ?? 0,
+    energyConservationError: energy.conservationError,
+    energyConservationRelError: energy.conservationRelError,
   };
 }
 
@@ -750,6 +759,9 @@ export interface OutputKpiReport {
   roi: { x0: number; x1: number };
   rayCount: number;
   energyBalanceRelError: number;
+  /** R2.1 CP5 — RR weight adjustment / conservation error (see analysis KPI). */
+  estimatorAdjustmentPower: number;
+  energyConservationRelError: number;
 }
 
 /** The output measurement plane of a run (Output XY detector, else xy-surface). */
@@ -888,6 +900,8 @@ export function computeOutputKpi(result: TraceResult, project: ProjectFile): Out
     roi,
     rayCount: result.summary.rays,
     energyBalanceRelError: energy.relativeError,
+    estimatorAdjustmentPower: energy.estimator?.netAdjustment ?? 0,
+    energyConservationRelError: energy.conservationRelError,
   };
 }
 

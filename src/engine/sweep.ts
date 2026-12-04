@@ -658,8 +658,12 @@ export function executeSweepCase(
 
 /** ADD-02 — physical + sampling validity of a sweep case. */
 export function caseValidity(c: SweepCaseResult): { validity: SweepCaseValidity; note: string } {
-  if (Math.abs(c.kpi.energyBalanceRelError) > 1e-6) {
-    return { validity: 'invalid', note: 'energy balance error exceeds 1e-6' };
+  // R2.1 CP5 — the Fast solver's Russian Roulette re-weights samples instead of
+  // moving power, so the raw ledger difference carries that adjustment. The
+  // physical gate is the conservation error, otherwise a legitimate extraction
+  // case would be discarded as "energy balance error exceeds 1e-6".
+  if (Math.abs(c.kpi.energyConservationRelError) > 1e-6) {
+    return { validity: 'invalid', note: 'energy conservation error exceeds 1e-6' };
   }
   if (c.kpi.initialPower <= 0 || c.kpi.uniformity == null) {
     return { validity: 'invalid', note: 'no optical power in the evaluation ROI' };
@@ -844,6 +848,7 @@ export function sweepCsv(result: SweepResult): string {
     'absorbed_W',
     'residual_W',
     'energy_balance_rel',
+    'energy_conservation_rel',
     'rays',
     'elapsed_ms',
     'score',
@@ -888,6 +893,7 @@ export function sweepCsv(result: SweepResult): string {
       csvNum(c.kpi.absorbed),
       csvNum(c.kpi.residual),
       csvNum(c.kpi.energyBalanceRelError),
+      csvNum(c.kpi.energyConservationRelError),
       c.kpi.rayCount,
       c.elapsedMs.toFixed(1),
       c.score.toFixed(6),

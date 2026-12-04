@@ -131,6 +131,10 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     patternScattered: 0,
     patternAbsorbed: 0,
     extractionActive: false,
+    rrKilled: 0,
+    rrKilledPower: 0,
+    rrSurvived: 0,
+    rrGainedPower: 0,
   };
   for (const p of parts) {
     acc.initial += p.energy.initial;
@@ -165,8 +169,25 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.patternScattered += p.energy.extraction?.scatteredPower ?? 0;
     acc.patternAbsorbed += p.energy.extraction?.absorbedPower ?? 0;
     acc.extractionActive = acc.extractionActive || (p.energy.extraction?.active ?? false);
+    acc.rrKilled += p.energy.estimator?.rrKilled ?? 0;
+    acc.rrKilledPower += p.energy.estimator?.killedPower ?? 0;
+    acc.rrSurvived += p.energy.estimator?.rrSurvived ?? 0;
+    acc.rrGainedPower += p.energy.estimator?.gainedPower ?? 0;
   }
   const balanceError = acc.initial - acc.accounted;
+  // R2.1 CP5 — the Monte Carlo weight ledger has to be merged with the buckets,
+  // otherwise a chunked run would report the chunk's estimator noise as a leak.
+  const conservationError = acc.initial + acc.rrGainedPower - acc.rrKilledPower - acc.accounted;
+  const estimator =
+    acc.rrKilled > 0 || acc.rrSurvived > 0
+      ? {
+          rrKilled: acc.rrKilled,
+          killedPower: acc.rrKilledPower,
+          rrSurvived: acc.rrSurvived,
+          gainedPower: acc.rrGainedPower,
+          netAdjustment: acc.rrGainedPower - acc.rrKilledPower,
+        }
+      : undefined;
   const {
     entranceIncident,
     entranceReflected,
@@ -188,6 +209,10 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     patternScattered,
     patternAbsorbed,
     extractionActive,
+    rrKilled,
+    rrKilledPower,
+    rrSurvived,
+    rrGainedPower,
     ...rest
   } = acc;
   return {
@@ -227,6 +252,9 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     endFaceLeakage,
     balanceError,
     relativeError: acc.initial > 0 ? balanceError / acc.initial : 0,
+    estimator,
+    conservationError,
+    conservationRelError: acc.initial > 0 ? conservationError / acc.initial : 0,
   };
 }
 

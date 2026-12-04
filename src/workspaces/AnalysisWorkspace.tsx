@@ -643,11 +643,17 @@ export function AnalysisWorkspace({
                     <dd>{kpi ? `${power(kpi.absorbed)} · ${power(kpi.residual)}` : '—'}</dd>
                   </div>
                   <div>
-                    <dt>Energy balance error</dt>
-                    <dd className={kpi && Math.abs(kpi.energyBalanceRelError) < 1e-6 ? 'ok' : ''}>
-                      {kpi ? `${(kpi.energyBalanceRelError * 100).toExponential(2)} %` : '—'}
+                    <dt>Energy conservation error</dt>
+                    <dd className={kpi && Math.abs(kpi.energyConservationRelError) < 1e-9 ? 'ok' : ''}>
+                      {kpi ? `${(kpi.energyConservationRelError * 100).toExponential(2)} %` : '—'}
                     </dd>
                   </div>
+                  {kpi && Math.abs(kpi.estimatorAdjustmentPower) > 0 && (
+                    <div>
+                      <dt>MC estimator weight (RR)</dt>
+                      <dd>{power(kpi.estimatorAdjustmentPower)}</dd>
+                    </div>
+                  )}
                   <div>
                     <dt>External X flux (not guided)</dt>
                     <dd>
@@ -863,8 +869,12 @@ function SurfaceOutputPanel({
           </div>
           <div className="mini-note">
             Pattern interactions {output.patternInteractions.toLocaleString()} · Output CV{' '}
-            {output.outputCv.toFixed(3)} · Hot spot {output.hotSpotRatio.toFixed(2)} · Balance{' '}
-            {(output.energyBalanceRelError * 100).toExponential(2)} % · Power density only, not luminance
+            {output.outputCv.toFixed(3)} · Hot spot {output.hotSpotRatio.toFixed(2)} · Conservation{' '}
+            {(output.energyConservationRelError * 100).toExponential(2)} %
+            {Math.abs(output.estimatorAdjustmentPower) > 0
+              ? ` · MC weight ${output.estimatorAdjustmentPower.toExponential(2)} W`
+              : ''}{' '}
+            · Power density only, not luminance
           </div>
         </div>
       )}
@@ -1010,8 +1020,12 @@ function EnergyBudgetChart({ result, testId }: { result: TraceResult | null; tes
       <BarChart title="Optical Energy Budget" items={items} unit=" W" testId={testId} />
       {e && (
         <div className="mini-note">
-          Initial {e.initial.toFixed(3)} W · Balance {((e.balanceError / total) * 100).toExponential(2)} % ·
-          Power density only, not luminance
+          Initial {e.initial.toFixed(3)} W · Conservation{' '}
+          {((e.conservationError / total) * 100).toExponential(2)} %
+          {e.estimator && Math.abs(e.estimator.netAdjustment) > 0
+            ? ` · MC weight (RR) ${e.estimator.netAdjustment.toExponential(2)} W`
+            : ''}{' '}
+          · Power density only, not luminance
         </div>
       )}
     </div>

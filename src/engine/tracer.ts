@@ -520,8 +520,12 @@ function russianRoulette(
     profile.rrKilledPower += s.power;
     return true;
   }
+  const before = s.power;
   s.power /= p;
   profile.rrSurvived += 1;
+  // R2.1 CP5 — the weight this sample gained is booked so the run keeps an
+  // exact conservation identity; it is an estimator adjustment, not energy.
+  profile.rrGainedPower += s.power - before;
   return false;
 }
 
@@ -1909,6 +1913,7 @@ export function traceRays(
     rrKilled: 0,
     rrSurvived: 0,
     rrKilledPower: 0,
+    rrGainedPower: 0,
   };
   const seed = options.seed ?? project.simulation.randomSeed;
   const builder = new TraceBufferBuilder(Math.max(4096, rays.length * 6));
@@ -2072,6 +2077,21 @@ export function traceRays(
     absorbedPower +
     residualPower;
   const balanceError = initial - accounted;
+  // R2.1 CP5 — Russian Roulette reweights samples instead of moving power, so a
+  // single Fast run can differ from the emitted power by that weight change.
+  // Booking it makes the physical check exact:
+  //   initial + gained − killed − accounted = 0  (up to float rounding)
+  const estimator =
+    profile.rrKilled > 0 || profile.rrSurvived > 0
+      ? {
+          rrKilled: profile.rrKilled,
+          killedPower: profile.rrKilledPower,
+          rrSurvived: profile.rrSurvived,
+          gainedPower: profile.rrGainedPower,
+          netAdjustment: profile.rrGainedPower - profile.rrKilledPower,
+        }
+      : undefined;
+  const conservationError = initial + profile.rrGainedPower - profile.rrKilledPower - accounted;
   const energy: EnergyReport = {
     initial,
     entrance: {
@@ -2120,6 +2140,9 @@ export function traceRays(
     accounted,
     balanceError,
     relativeError: initial > 0 ? balanceError / initial : 0,
+    estimator,
+    conservationError,
+    conservationRelError: initial > 0 ? conservationError / initial : 0,
   };
   const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   const summary: RayCountSummary = {

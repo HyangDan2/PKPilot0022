@@ -180,9 +180,9 @@ Output Power per X-region · Optical Energy Budget · Thickness Profile 9종 차
 
 ## 6. 알려진 한계 / 후속 (CP5~CP7)
 
-1. **Effective Serration + Fast MC 에너지 수지**: 5 W 입력에서 상대 오차 −1.1e−5 (2,000 rays)가
-   Base Commit `de69745` 에서도 동일하게 재현되는 **기존 결함**입니다. CP1~CP4 범위 밖이며 CP5
-   (FIX-R2 계열)에서 다룹니다. Extraction ON/OFF와 무관합니다.
+1. ~~**Effective Serration + Fast MC 에너지 수지**: 5 W 입력에서 상대 오차 −1.1e−5 (2,000 rays)~~ —
+   **CP5에서 교정 완료.** 원인은 Russian Roulette 가중치(생존 시 1/p)가 원장에 기록되지 않은 회계
+   누락이었고, 물리 보존은 정확했습니다(교정 후 2.1e−14). 상세: `docs/R21-CP5-ENERGY-BALANCE.md`.
 2. **Output 2D Uniformity**: 60×60 Grid에서 Zero-bin 정책상 2,000~100,000 rays에서도 0 %로 표시되고
    Sampling Confidence가 `insufficient`로 나옵니다. 계약상 올바른 표시이며, 설계 비교에는
    Y-column Uniformity를 함께 사용합니다(별도 지표로 명시).

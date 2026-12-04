@@ -5,7 +5,7 @@
       "serration": "OFF",
       "extraction": "none",
       "rays": 2000,
-      "workerMs": 778.9120180000002,
+      "workerMs": 371.36546099999987,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.08182616784377554,
       "mixingMm": null,
@@ -22,14 +22,18 @@
       "finalEscape": 0.04397792216807048,
       "extractionEff": 0.009559941131999799,
       "patternInteractions": 0,
-      "balanceRel": 2.913225216616363e-14
+      "balanceRel": 2.913225216616363e-14,
+      "conservationRel": 2.913225216616363e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "REF-B",
       "serration": "ON",
       "extraction": "none",
       "rays": 2000,
-      "workerMs": 484.32103099999995,
+      "workerMs": 296.10629199999994,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.08156942016633797,
       "mixingMm": null,
@@ -46,14 +50,18 @@
       "finalEscape": 0.033088626414066166,
       "extractionEff": 0.007192820967036717,
       "patternInteractions": 0,
-      "balanceRel": -0.000010818346330587581
+      "balanceRel": -0.000010818346330587581,
+      "conservationRel": 2.1138646388862634e-14,
+      "rrAdjustment": 0.0000540917317588997,
+      "rrKills": 0,
+      "rrSurvivals": 37
     },
     {
       "case": "REF-C",
       "serration": "OFF",
       "extraction": "uniform",
       "rays": 2000,
-      "workerMs": 510.4891349999998,
+      "workerMs": 288.0793090000002,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.06938166473339571,
       "mixingMm": null,
@@ -70,14 +78,18 @@
       "finalEscape": 0.9665249614661298,
       "extractionEff": 0.21054870327626826,
       "patternInteractions": 1111,
-      "balanceRel": 2.6290081223123276e-14
+      "balanceRel": 2.6290081223123276e-14,
+      "conservationRel": 2.6290081223123276e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "REF-D",
       "serration": "OFF",
       "extraction": "linear",
       "rays": 2000,
-      "workerMs": 384.1104889999997,
+      "workerMs": 262.2708520000001,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.028532704853988722,
       "mixingMm": null,
@@ -94,14 +106,18 @@
       "finalEscape": 1.6423932872923053,
       "extractionEff": 0.3570242150618404,
       "patternInteractions": 1792,
-      "balanceRel": 2.380318164796297e-14
+      "balanceRel": 2.380318164796297e-14,
+      "conservationRel": 2.380318164796297e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "REF-E",
       "serration": "ON",
       "extraction": "linear",
       "rays": 2000,
-      "workerMs": 326.4978289999999,
+      "workerMs": 321.68258400000013,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.06604563011196549,
       "mixingMm": null,
@@ -118,14 +134,18 @@
       "finalEscape": 1.3854039948878145,
       "extractionEff": 0.30115976340466455,
       "patternInteractions": 1492,
-      "balanceRel": 2.6112445539183255e-14
+      "balanceRel": 2.6112445539183255e-14,
+      "conservationRel": 2.6112445539183255e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "REF-F",
       "serration": "ON",
       "extraction": "nonlinear",
       "rays": 2000,
-      "workerMs": 362.49263100000053,
+      "workerMs": 217.2054159999998,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.07687127830944787,
       "mixingMm": null,
@@ -142,14 +162,18 @@
       "finalEscape": 1.1359377059539513,
       "extractionEff": 0.24693066573352232,
       "patternInteractions": 1228,
-      "balanceRel": 2.7711166694643455e-14
+      "balanceRel": 2.7711166694643455e-14,
+      "conservationRel": 2.7711166694643455e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "REF-G",
       "serration": "ON",
       "extraction": "custom",
       "rays": 2000,
-      "workerMs": 245.4564479999999,
+      "workerMs": 118.44481499999983,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.06604563011196549,
       "mixingMm": null,
@@ -166,7 +190,11 @@
       "finalEscape": 1.3062787470056458,
       "extractionEff": 0.28395948029630025,
       "patternInteractions": 1421,
-      "balanceRel": 2.64677169070633e-14
+      "balanceRel": 2.64677169070633e-14,
+      "conservationRel": 2.64677169070633e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     }
   ],
   "experimentA": [
@@ -175,7 +203,7 @@
       "serration": "OFF",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 227.00151300000016,
+      "workerMs": 157.61849800000027,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.07134271572014371,
       "mixingMm": null,
@@ -192,14 +220,18 @@
       "finalEscape": 0.06320707727615031,
       "extractionEff": 0.013728327990054,
       "patternInteractions": 0,
-      "balanceRel": -0.000021169466788428864
+      "balanceRel": -0.000021169466788428864,
+      "conservationRel": -8.52651282912123e-15,
+      "rrAdjustment": 0.00010584733389961402,
+      "rrKills": 0,
+      "rrSurvivals": 18
     },
     {
       "case": "A · serration OFF · shading 1 mm · pitch 6 mm",
       "serration": "OFF",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 186.75751299999956,
+      "workerMs": 98.52389999999968,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.055054536858433686,
       "mixingMm": null,
@@ -216,14 +248,18 @@
       "finalEscape": 0.05289048818121716,
       "extractionEff": 0.011410590233640406,
       "patternInteractions": 0,
-      "balanceRel": -0.0000037488596387191946
+      "balanceRel": -0.0000037488596387191946,
+      "conservationRel": -8.17124146124118e-15,
+      "rrAdjustment": 0.000018744298152881733,
+      "rrKills": 0,
+      "rrSurvivals": 14
     },
     {
       "case": "A · serration OFF · shading 2 mm · pitch 4 mm",
       "serration": "OFF",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 75.22448900000018,
+      "workerMs": 59.410725000000184,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.05008638966263418,
       "mixingMm": null,
@@ -240,14 +276,18 @@
       "finalEscape": 0.050620421166106475,
       "extractionEff": 0.01090611027893154,
       "patternInteractions": 0,
-      "balanceRel": -1.0302869668521487e-14
+      "balanceRel": -1.0302869668521487e-14,
+      "conservationRel": -1.0302869668521487e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration OFF · shading 2 mm · pitch 6 mm",
       "serration": "OFF",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 52.35306800000035,
+      "workerMs": 56.3951390000002,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.10657044102689579,
       "mixingMm": null,
@@ -264,14 +304,18 @@
       "finalEscape": 0.04377517940719973,
       "extractionEff": 0.00943131098274215,
       "patternInteractions": 0,
-      "balanceRel": -1.0125233984581461e-14
+      "balanceRel": -1.0125233984581461e-14,
+      "conservationRel": -1.0125233984581461e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration OFF · shading 3 mm · pitch 4 mm",
       "serration": "OFF",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 41.175986000000194,
+      "workerMs": 43.00853300000017,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.046269060331495235,
       "mixingMm": null,
@@ -288,14 +332,18 @@
       "finalEscape": 0.03895462228898664,
       "extractionEff": 0.008392727614093261,
       "patternInteractions": 0,
-      "balanceRel": -9.414691248821359e-15
+      "balanceRel": -9.414691248821359e-15,
+      "conservationRel": -9.414691248821359e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration OFF · shading 3 mm · pitch 6 mm",
       "serration": "OFF",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 86.41399199999978,
+      "workerMs": 40.803085999999894,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.1139310254078159,
       "mixingMm": null,
@@ -312,14 +360,18 @@
       "finalEscape": 0.03638924967222553,
       "extractionEff": 0.007840021097228462,
       "patternInteractions": 0,
-      "balanceRel": -9.76996261670141e-15
+      "balanceRel": -9.76996261670141e-15,
+      "conservationRel": -9.76996261670141e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration ON · shading 1 mm · pitch 4 mm",
       "serration": "ON",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 73.63546600000063,
+      "workerMs": 74.22622799999999,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.040116911560400544,
       "mixingMm": null,
@@ -336,14 +388,18 @@
       "finalEscape": 0.046584346781439266,
       "extractionEff": 0.01012148944276544,
       "patternInteractions": 0,
-      "balanceRel": -8.17124146124118e-15
+      "balanceRel": -8.17124146124118e-15,
+      "conservationRel": -8.17124146124118e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration ON · shading 1 mm · pitch 6 mm",
       "serration": "ON",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 91.18710400000055,
+      "workerMs": 89.66835900000024,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.2006090527281722,
       "mixingMm": null,
@@ -360,14 +416,18 @@
       "finalEscape": 0.02788273155812371,
       "extractionEff": 0.006007301761731498,
       "patternInteractions": 0,
-      "balanceRel": -8.881784197001282e-15
+      "balanceRel": -8.881784197001282e-15,
+      "conservationRel": -8.881784197001282e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration ON · shading 2 mm · pitch 4 mm",
       "serration": "ON",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 61.555216000000655,
+      "workerMs": 69.9936789999997,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0,
       "mixingMm": null,
@@ -384,14 +444,18 @@
       "finalEscape": 0.025273597810514026,
       "extractionEff": 0.00544516696062941,
       "patternInteractions": 0,
-      "balanceRel": -5.684341886080821e-15
+      "balanceRel": -5.684341886080821e-15,
+      "conservationRel": -5.684341886080821e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration ON · shading 2 mm · pitch 6 mm",
       "serration": "ON",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 49.83794299999954,
+      "workerMs": 54.59983599999987,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.1827742823840933,
       "mixingMm": null,
@@ -408,14 +472,18 @@
       "finalEscape": 0.007911279864331058,
       "extractionEff": 0.0017044759537807987,
       "patternInteractions": 0,
-      "balanceRel": -6.217248937900898e-15
+      "balanceRel": -6.217248937900898e-15,
+      "conservationRel": -6.217248937900898e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration ON · shading 3 mm · pitch 4 mm",
       "serration": "ON",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 41.686243000000104,
+      "workerMs": 71.40061400000013,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.05304385060673462,
       "mixingMm": null,
@@ -432,14 +500,18 @@
       "finalEscape": 0.01734378709834381,
       "extractionEff": 0.003736698557448936,
       "patternInteractions": 0,
-      "balanceRel": -4.973799150320718e-15
+      "balanceRel": -4.973799150320718e-15,
+      "conservationRel": -4.973799150320718e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "A · serration ON · shading 3 mm · pitch 6 mm",
       "serration": "ON",
       "extraction": "none",
       "rays": 800,
-      "workerMs": 36.20345500000076,
+      "workerMs": 36.553006000000096,
       "coupling": 0.9282946875000035,
       "shadingEdgeU": 0.18258603296761433,
       "mixingMm": null,
@@ -456,7 +528,11 @@
       "finalEscape": 0.007911279864331058,
       "extractionEff": 0.0017044759537807987,
       "patternInteractions": 0,
-      "balanceRel": -5.1514348342607435e-15
+      "balanceRel": -5.1514348342607435e-15,
+      "conservationRel": -5.1514348342607435e-15,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     }
   ],
   "experimentB": [
@@ -465,7 +541,7 @@
       "serration": "OFF",
       "extraction": "uniform",
       "rays": 2000,
-      "workerMs": 415.1270079999995,
+      "workerMs": 322.03971800000045,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.06045810718846122,
       "mixingMm": null,
@@ -482,14 +558,18 @@
       "finalEscape": 0.5372550626185912,
       "extractionEff": 0.11723381343134794,
       "patternInteractions": 578,
-      "balanceRel": 2.7711166694643455e-14
+      "balanceRel": 2.7711166694643455e-14,
+      "conservationRel": 2.7711166694643455e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "B · uniform 10 %",
       "serration": "OFF",
       "extraction": "uniform",
       "rays": 2000,
-      "workerMs": 192.17339699999957,
+      "workerMs": 142.33899500000007,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.06938166473339571,
       "mixingMm": null,
@@ -506,14 +586,18 @@
       "finalEscape": 0.9665249614661298,
       "extractionEff": 0.21054870327626826,
       "patternInteractions": 1111,
-      "balanceRel": 2.6290081223123276e-14
+      "balanceRel": 2.6290081223123276e-14,
+      "conservationRel": 2.6290081223123276e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "B · uniform 20 %",
       "serration": "OFF",
       "extraction": "uniform",
       "rays": 2000,
-      "workerMs": 88.18982999999935,
+      "workerMs": 106.3173740000002,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.021880977934604015,
       "mixingMm": null,
@@ -530,14 +614,18 @@
       "finalEscape": 1.5524299055988287,
       "extractionEff": 0.33853353676287967,
       "patternInteractions": 1757,
-      "balanceRel": 2.3092638912202877e-14
+      "balanceRel": 2.3092638912202877e-14,
+      "conservationRel": 2.3092638912202877e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "B · linear 5→35 %",
       "serration": "OFF",
       "extraction": "linear",
       "rays": 2000,
-      "workerMs": 119.01647200000025,
+      "workerMs": 106.21601600000031,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.028532704853988722,
       "mixingMm": null,
@@ -554,14 +642,18 @@
       "finalEscape": 1.6423932872923053,
       "extractionEff": 0.3570242150618404,
       "patternInteractions": 1792,
-      "balanceRel": 2.380318164796297e-14
+      "balanceRel": 2.380318164796297e-14,
+      "conservationRel": 2.380318164796297e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "B · linear 2→20 %",
       "serration": "OFF",
       "extraction": "linear",
       "rays": 2000,
-      "workerMs": 111.35894300000018,
+      "workerMs": 129.7255610000002,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.0374551129222496,
       "mixingMm": null,
@@ -578,14 +670,18 @@
       "finalEscape": 1.056966436998035,
       "extractionEff": 0.23020891320323827,
       "patternInteractions": 1179,
-      "balanceRel": 2.5934809855243233e-14
+      "balanceRel": 2.5934809855243233e-14,
+      "conservationRel": 2.5934809855243233e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "B · nonlinear γ2 5→35 %",
       "serration": "OFF",
       "extraction": "nonlinear",
       "rays": 2000,
-      "workerMs": 150.30945799999972,
+      "workerMs": 121.35204099999919,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.027575225186096397,
       "mixingMm": null,
@@ -602,14 +698,18 @@
       "finalEscape": 1.3329108386711002,
       "extractionEff": 0.2901938353106929,
       "patternInteractions": 1471,
-      "balanceRel": 2.415845301584301e-14
+      "balanceRel": 2.415845301584301e-14,
+      "conservationRel": 2.415845301584301e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "B · nonlinear γ0.5 5→35 %",
       "serration": "OFF",
       "extraction": "nonlinear",
       "rays": 2000,
-      "workerMs": 94.25115900000037,
+      "workerMs": 105.04390600000079,
       "coupling": 0.9200458781249884,
       "shadingEdgeU": 0.022176854524339245,
       "mixingMm": null,
@@ -626,7 +726,11 @@
       "finalEscape": 1.8583953098527628,
       "extractionEff": 0.4039788349772421,
       "patternInteractions": 1989,
-      "balanceRel": 2.3447910280082923e-14
+      "balanceRel": 2.3447910280082923e-14,
+      "conservationRel": 2.3447910280082923e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     }
   ],
   "experimentC": [
@@ -635,7 +739,7 @@
       "serration": "OFF",
       "extraction": "none",
       "rays": 10000,
-      "workerMs": 1156.6064019999994,
+      "workerMs": 908.7142160000003,
       "coupling": 0.9207757662500362,
       "shadingEdgeU": 0.14983576803941306,
       "mixingMm": 22.03125,
@@ -652,14 +756,18 @@
       "finalEscape": 0.04086039538961257,
       "extractionEff": 0.008782897394072548,
       "patternInteractions": 0,
-      "balanceRel": 0.0000075903630023078326
+      "balanceRel": 0.0000075903630023078326,
+      "conservationRel": -8.45545855554528e-14,
+      "rrAdjustment": -0.00003795181543475752,
+      "rrKills": 3,
+      "rrSurvivals": 28
     },
     {
       "case": "C · Uniform Extraction · 10k",
       "serration": "OFF",
       "extraction": "uniform",
       "rays": 10000,
-      "workerMs": 880.4332569999997,
+      "workerMs": 648.0803750000005,
       "coupling": 0.9207757662500362,
       "shadingEdgeU": 0.1020962303789131,
       "mixingMm": null,
@@ -676,14 +784,18 @@
       "finalEscape": 0.9617052423108132,
       "extractionEff": 0.2088112830366284,
       "patternInteractions": 5293,
-      "balanceRel": 0.0000025456586737249416
+      "balanceRel": 0.0000025456586737249416,
+      "conservationRel": -4.742872761198718e-14,
+      "rrAdjustment": -0.00001272829360644538,
+      "rrKills": 1,
+      "rrSurvivals": 28
     },
     {
       "case": "C · Gradient Extraction · 10k",
       "serration": "OFF",
       "extraction": "linear",
       "rays": 10000,
-      "workerMs": 558.2191739999998,
+      "workerMs": 493.3528320000005,
       "coupling": 0.9207757662500362,
       "shadingEdgeU": 0.06917078480922927,
       "mixingMm": null,
@@ -700,14 +812,18 @@
       "finalEscape": 1.6364242861597529,
       "extractionEff": 0.3553657464820024,
       "patternInteractions": 8742,
-      "balanceRel": -9.798907560920713e-7
+      "balanceRel": -9.798907560920713e-7,
+      "conservationRel": -1.989519660128301e-14,
+      "rrAdjustment": 0.0000048994536813722535,
+      "rrKills": 0,
+      "rrSurvivals": 11
     },
     {
       "case": "C · Serration + Gradient · 10k",
       "serration": "ON",
       "extraction": "linear",
       "rays": 10000,
-      "workerMs": 544.9111000000012,
+      "workerMs": 468.4486769999994,
       "coupling": 0.9207757662500362,
       "shadingEdgeU": 0.1513062567397952,
       "mixingMm": null,
@@ -724,14 +840,18 @@
       "finalEscape": 1.3330851397099164,
       "extractionEff": 0.2895729070936943,
       "patternInteractions": 7022,
-      "balanceRel": -5.0448534238967634e-14
+      "balanceRel": -5.0448534238967634e-14,
+      "conservationRel": -5.0448534238967634e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "C · Serration + Gradient · 10k · seed 77",
       "serration": "ON",
       "extraction": "linear",
       "rays": 10000,
-      "workerMs": 869.7759000000005,
+      "workerMs": 618.7389439999997,
       "coupling": 0.9190852918750383,
       "shadingEdgeU": 0.16343085756170891,
       "mixingMm": null,
@@ -748,14 +868,18 @@
       "finalEscape": 1.348272943690522,
       "extractionEff": 0.2936344318017492,
       "patternInteractions": 7037,
-      "balanceRel": -5.1336712658667766e-14
+      "balanceRel": -5.1336712658667766e-14,
+      "conservationRel": -5.1336712658667766e-14,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
     },
     {
       "case": "C · Serration + Gradient · 100k",
       "serration": "ON",
       "extraction": "linear",
       "rays": 100000,
-      "workerMs": 4341.285718000001,
+      "workerMs": 5324.905691999999,
       "coupling": 0.9207776213609896,
       "shadingEdgeU": 0.18322092410284155,
       "mixingMm": 9.84375,
@@ -772,7 +896,69 @@
       "finalEscape": 1.333968692629294,
       "extractionEff": 0.28980836826042206,
       "patternInteractions": 70476,
-      "balanceRel": -8.745004720376149e-13
+      "balanceRel": -8.745004720376149e-13,
+      "conservationRel": -8.745004720376149e-13,
+      "rrAdjustment": 0,
+      "rrKills": 0,
+      "rrSurvivals": 0
+    }
+  ],
+  "experimentD": [
+    {
+      "case": "End probability 10 %",
+      "rays": 10000,
+      "outputEfficiency": 0.14846033633098757,
+      "netOutputPower": 0.7423016816549302,
+      "columnUniformity": 0.4497051506501229,
+      "confidence": "high",
+      "validity": "valid",
+      "feasible": false,
+      "rank": 4,
+      "score": 0.14846033633098757,
+      "conservationRel": -5.702105454474862e-14,
+      "best": false
+    },
+    {
+      "case": "End probability 20 %",
+      "rays": 10000,
+      "outputEfficiency": 0.2330837608776938,
+      "netOutputPower": 1.165418804388457,
+      "columnUniformity": 0.4097859714127494,
+      "confidence": "high",
+      "validity": "valid",
+      "feasible": true,
+      "rank": 3,
+      "score": 0.2330837608776938,
+      "conservationRel": -3.783640067922573e-14,
+      "best": false
+    },
+    {
+      "case": "End probability 30 %",
+      "rays": 10000,
+      "outputEfficiency": 0.30141706745913244,
+      "netOutputPower": 1.5070853372956465,
+      "columnUniformity": 0.470838316756503,
+      "confidence": "high",
+      "validity": "valid",
+      "feasible": true,
+      "rank": 2,
+      "score": 0.30141706745913244,
+      "conservationRel": -2.4158453015843655e-14,
+      "best": false
+    },
+    {
+      "case": "End probability 40 %",
+      "rays": 10000,
+      "outputEfficiency": 0.35149219745200877,
+      "netOutputPower": 1.7574609872600258,
+      "columnUniformity": 0.517570801136425,
+      "confidence": "high",
+      "validity": "valid",
+      "feasible": true,
+      "rank": 1,
+      "score": 0.35149219745200877,
+      "conservationRel": -1.5987211554602418e-14,
+      "best": true
     }
   ]
 }

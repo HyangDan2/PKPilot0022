@@ -168,6 +168,33 @@ export interface EntranceEnergy {
   reEntry: number;
 }
 
+/**
+ * R2.1 CP5 — Monte Carlo estimator weight ledger.
+ *
+ * Russian Roulette keeps the estimator unbiased by changing a sample's weight
+ * instead of removing power physically: a surviving branch is divided by its
+ * survival probability and a killed branch simply stops carrying power. Wings
+ * added (`gainedPower`) and removed (`killedPower`) by that rule are NOT a
+ * physical source or sink. Booking them separately makes the exact identity
+ *
+ *   initial + gainedPower − killedPower − accounted = conservationError ≈ 0
+ *
+ * hold on a single run, so a real leak can never hide inside the Markov-chain
+ * noise (see R2.1 CP5 root-cause report).
+ */
+export interface EstimatorWeightLedger {
+  /** Branches killed by Russian Roulette. */
+  rrKilled: number;
+  /** Power those kills removed from the traced set (W). */
+  killedPower: number;
+  /** Branches that survived Russian Roulette and were re-weighted. */
+  rrSurvived: number;
+  /** Extra weight the survivals added to the ledger (W). */
+  gainedPower: number;
+  /** Weight change carried into the buckets: gainedPower − killedPower (W). */
+  netAdjustment: number;
+}
+
 export interface EnergyReport {
   initial: number;
   /**
@@ -213,10 +240,24 @@ export interface EnergyReport {
   residual: number;
   /** Sum of all accounted buckets. */
   accounted: number;
-  /** initial - accounted. */
+  /**
+   * initial - accounted, the raw ledger difference of a single run. For the
+   * Fast (Monte Carlo) solver this also contains the Russian Roulette weight
+   * adjustment (`estimator`), which is an estimator property, not a sink.
+   */
   balanceError: number;
   /** balanceError / initial. */
   relativeError: number;
+  /**
+   * R2.1 CP5 — the Monte Carlo weight adjustment that sits between the physical
+   * buckets and the emitted power. Absent on a run where no branch was
+   * re-weighted. Use `conservationError` for the physics check.
+   */
+  estimator?: EstimatorWeightLedger;
+  /** initial + gainedPower − killedPower − accounted (W). ~0 up to rounding. */
+  conservationError: number;
+  /** conservationError / initial. The energy-conservation figure of merit. */
+  conservationRelError: number;
 }
 
 /**
@@ -311,6 +352,8 @@ export interface TraceProfile {
   rrKilled: number;
   rrSurvived: number;
   rrKilledPower: number;
+  /** R2.1 CP5 — weight added back by surviving Russian Roulette branches (W). */
+  rrGainedPower: number;
 }
 
 /**

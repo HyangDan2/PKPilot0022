@@ -1,0 +1,354 @@
+{
+  "generatedAt": "2026-12-04T23:48:00",
+  "url": "/PKPilot0022/",
+  "viewport": "1600x950 desktop + 390x844 mobile",
+  "stages": [
+    "a",
+    "b",
+    "c"
+  ],
+  "metrics": {
+    "wall_2k_s": 2.52,
+    "wall_10k_s": 4.14,
+    "sweep_1d_s": 1.1,
+    "sweep_2d_s": 0.1,
+    "fps_idle_ceiling": 9.8,
+    "interaction_latency": {
+      "medianMs": 115.79999999888241,
+      "p90Ms": 126.80000000074506,
+      "longTasks": 13,
+      "longestTaskMs": 357
+    },
+    "fps_after_2k": 9.5,
+    "js_heap_mb": 65,
+    "fps_after_stress": 9.7
+  },
+  "checks": [
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 production build boots from the /PKPilot0022/ subpath",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 CAD Kernel tessellation is the rendered geometry",
+      "detail": "data-mesh-source=kernel"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 the demo opens as Entrance Shielded BLU",
+      "detail": "Default Demo — Entrance Shielded BLU (R2.1)"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 the Extraction Pattern preview is drawn",
+      "detail": "dom:15240:"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 the default Fast simulation completes",
+      "detail": "2.52 s"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 a real Output surface distribution is reported",
+      "detail": "Output η = 32.85 % · Uniformity = 0.0"
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 Uniform exposes its probability field",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 Uniform → Linear redraws the preview",
+      "detail": "dom:15104: → dom:15240:"
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 Nonlinear exposes the γ control",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 probability edit updates the preview",
+      "detail": "dom:15240: → dom:15232:"
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 the Pattern Region (Start/End X) is editable",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 Extraction ON/OFF changes the measured output",
+      "detail": "OFF 0.88 % → ON 32.85 %"
+    },
+    {
+      "uat": "UAT-02",
+      "status": "PASS",
+      "name": "UAT-02 pattern visualisation modes switch in the viewport",
+      "detail": "{'Dot Preview': 'true', 'Heatmap': 'true', 'None': 'true'}"
+    },
+    {
+      "uat": "UAT-03",
+      "status": "PASS",
+      "name": "UAT-03 serration + extraction 10,000 rays completes",
+      "detail": "4.14 s"
+    },
+    {
+      "uat": "UAT-03",
+      "status": "PASS",
+      "name": "UAT-03 internal propagation KPIs are reported",
+      "detail": "Coupling = 92.08 %"
+    },
+    {
+      "uat": "UAT-03",
+      "status": "PASS",
+      "name": "UAT-03 the same run reports the surface output KPIs",
+      "detail": "Output η = 26.66 %"
+    },
+    {
+      "uat": "UAT-01~03",
+      "status": "PASS",
+      "name": "UAT-01~03 no page/console errors",
+      "detail": "[]"
+    },
+    {
+      "uat": "UAT-04",
+      "status": "PASS",
+      "name": "UAT-04 the Output XY detector is locatable in the viewport",
+      "detail": "{'x': 922.0856247471281, 'y': 477.29286005738066}"
+    },
+    {
+      "uat": "UAT-04",
+      "status": "PASS",
+      "name": "UAT-04 a real mouse drag moves the Output detector in Z",
+      "detail": "Z 0.85 → 3.24 mm (readout None)"
+    },
+    {
+      "uat": "UAT-04",
+      "status": "PASS",
+      "name": "UAT-04 the drag reports the cache re-measurement (exact or preview)",
+      "detail": "Detector → 3.24 mm · Exact cache 재계측 (2,000/2,000 rays) | Coupling | 92.00 % | Uniformity · edge | 2.9 % | Uniformity · ROI end | 45.8 % | M"
+    },
+    {
+      "uat": "UAT-04",
+      "status": "PASS",
+      "name": "UAT-04 cache coverage / result validity is shown",
+      "detail": "2,000 / 2,000 rays · 100.0 %"
+    },
+    {
+      "uat": "UAT-04",
+      "status": "PASS",
+      "name": "UAT-04 the heatmap and profiles follow the moved detector",
+      "detail": "heatmap=1 profile=1 η=32.85 % (before None)"
+    },
+    {
+      "uat": "UAT-05",
+      "status": "PASS",
+      "name": "UAT-05 Internal Propagation / Surface Output are separate modes",
+      "detail": "internal 3274 chars / output 1550 chars"
+    },
+    {
+      "uat": "UAT-05",
+      "status": "PASS",
+      "name": "UAT-05 the Surface Output charts (heatmap, X/Y, angular, map, budget) are drawn",
+      "detail": "{'output-heatmap': 1, 'output-profile-x': 1, 'output-profile-y': 1, 'output-angular': 1, 'output-pattern-map': 1, 'output-guided-x': 1, 'output-regions': 1, 'output-energy-budget': 1}"
+    },
+    {
+      "uat": "UAT-05",
+      "status": "PASS",
+      "name": "UAT-05 sampling confidence is reported (never a silent PASS)",
+      "detail": "confidence label"
+    },
+    {
+      "uat": "UAT-05",
+      "status": "PASS",
+      "name": "UAT-05 the ROI is stated with the output KPIs",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-05",
+      "status": "PASS",
+      "name": "UAT-05 the six-term surface ledger and the energy budget are shown",
+      "detail": "Output Surface Accounting — 6 항목 · TIR은 출광량이 아니며 재입광은 중복 산입하지 않습니다 (WP-05 §5.2) Incident at Top 19.4036 W Fresnel Reflec"
+    },
+    {
+      "uat": "UAT-05",
+      "status": "PASS",
+      "name": "UAT-05 CP5 conservation figure is on the energy budget",
+      "detail": "Optical Energy Budget Coupled (guided) 4.60 W Reflector-assisted 0 W Top leakage 1.64 W Bottom leakage 0.00 W Side leakage 0.72 W Absorbed 2"
+    },
+    {
+      "uat": "UAT-06",
+      "status": "PASS",
+      "name": "UAT-06 1D Start-Probability sweep produces ranked cases",
+      "detail": "10 cases · ['— Extraction Start Probability 2% 92.55 % 0.205 LOW SAMPLE 0.344 2.279 — 0.481', '— Extraction Start Probability 4% 92.55 % 0.215 LOW SAMPLE 0.348 2.346 — 0.490']"
+    },
+    {
+      "uat": "UAT-06",
+      "status": "PASS",
+      "name": "UAT-06 the efficiency / uniformity / power constraints are configurable",
+      "detail": "['Min uniformity', 'Min Output Efficiency', 'Min Output Power']"
+    },
+    {
+      "uat": "UAT-06",
+      "status": "PASS",
+      "name": "UAT-06 a Best Case is chosen only among valid, feasible cases",
+      "detail": "no feasible case → explicit exclusion noted"
+    },
+    {
+      "uat": "UAT-06",
+      "status": "PASS",
+      "name": "UAT-06 Sweep CSV exports with the extraction columns",
+      "detail": "luminea-sweep-2026-12-04T14-22-02.csv · case,var_a_startProb,var_a_unit,input_power_W,coupling_efficiency,reflector_assisted_fraction,guided_power_W,d"
+    },
+    {
+      "uat": "UAT-06",
+      "status": "PASS",
+      "name": "UAT-06 2D probability × γ sweep produces a grid",
+      "detail": "10 cases"
+    },
+    {
+      "uat": "UAT-06",
+      "status": "PASS",
+      "name": "UAT-06 insufficient-sampling cases are excluded from ranking",
+      "detail": "{'rows': 10, 'lowSample': 10, 'zeroRank': 0} · raction Start Probability 8% #0 Extraction Start Probability 10% #0 Extraction Start Probability 12%"
+    },
+    {
+      "uat": "UAT-04~06",
+      "status": "PASS",
+      "name": "UAT-04~06 no page/console errors",
+      "detail": "[]"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 production build boots from the /PKPilot0022/ subpath",
+      "detail": ""
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 CAD Kernel tessellation is the rendered geometry",
+      "detail": "data-mesh-source=kernel"
+    },
+    {
+      "uat": "UAT-01",
+      "status": "PASS",
+      "name": "UAT-01 the demo opens as Entrance Shielded BLU",
+      "detail": "Default Demo — Entrance Shielded BLU (R2.1)"
+    },
+    {
+      "uat": "PERF",
+      "status": "PASS",
+      "name": "PERF no UI freeze while dragging (longest task under 500 ms)",
+      "detail": "13 tasks, longest 357 ms (one software-rasterized frame ≈ 93 ms)"
+    },
+    {
+      "uat": "PERF",
+      "status": "PASS",
+      "name": "PERF pointer → next frame latency stays within 3 software-rendered frames",
+      "detail": "median 115.8 ms · p90 126.8 ms (idle frame 102 ms)"
+    },
+    {
+      "uat": "PERF",
+      "status": "PASS",
+      "name": "PERF frame rate is limited by the software rasterizer, not the simulation",
+      "detail": "idle 9.8 FPS → 2,000 rays 9.5 FPS"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 the project bundle (.luminea.zip) exports",
+      "detail": "Default_Demo_Entrance_Shielded_BLU_R2.1_.luminea.zip · 225,443 B"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 the project resets to the demo pattern",
+      "detail": "linear"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 importing the bundle restores the pattern (Uniform 18 %)",
+      "detail": "type=uniform p=18"
+    },
+    {
+      "uat": "UAT-08",
+      "status": "PASS",
+      "name": "UAT-08 the restored project reproduces the same output at the same seed",
+      "detail": "29.65 % → 29.65 %"
+    },
+    {
+      "uat": "UAT-09",
+      "status": "PASS",
+      "name": "UAT-09 consecutive simulations run without a reload",
+      "detail": "2 runs"
+    },
+    {
+      "uat": "UAT-09",
+      "status": "PASS",
+      "name": "UAT-09 Run / Cancel returns the app to a usable state",
+      "detail": "취소됨 · 75,000 rays 완료 | Coupling | 92.20 % | Uniformity · edge | 2.8 % | Uniformity · ROI end | 40.1 % | Mixing Distance "
+    },
+    {
+      "uat": "UAT-09",
+      "status": "PASS",
+      "name": "UAT-09 rapid pattern changes mark the result STALE instead of showing it as current",
+      "detail": "STALE=True"
+    },
+    {
+      "uat": "MOBILE",
+      "status": "PASS",
+      "name": "MOBILE the workbench renders at 390 × 844",
+      "detail": "mobile-tree=1"
+    },
+    {
+      "uat": "UAT-10",
+      "status": "PASS",
+      "name": "UAT-10 the bundle stores the pattern as an optical property, not as geometry",
+      "detail": "entries=['project.json', 'assembly.step', 'manifest.json'] pattern=uniform p=0.18"
+    },
+    {
+      "uat": "UAT-10",
+      "status": "PASS",
+      "name": "UAT-10 the assembly STEP export carries the solid only (no pattern geometry)",
+      "detail": "Default_Demo_Entrance_Shielded_BLU_R2.1_-assembly.step · 203,348 chars"
+    },
+    {
+      "uat": "UAT-10",
+      "status": "PASS",
+      "name": "UAT-10 zero external network requests (static-only deployment)",
+      "detail": "['127.0.0.1:49303']"
+    },
+    {
+      "uat": "UAT-08~10",
+      "status": "PASS",
+      "name": "UAT-08~10 no page/console errors",
+      "detail": "[]"
+    }
+  ],
+  "passed": 53,
+  "failed": 0,
+  "consoleErrors": [],
+  "hosts": [
+    "127.0.0.1:39239",
+    "127.0.0.1:49303",
+    "127.0.0.1:54315"
+  ]
+}

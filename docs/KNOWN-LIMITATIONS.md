@@ -142,7 +142,10 @@
 30. **Imported LGP 상부 Output Accounting**: STEP-imported LGP의 상부면 이벤트는 6항 회계에 포함되지
     않고 `Final Escaped`(topLeakage)로 보고됩니다. Pattern 적용(하부면)은 자동 식별로 동작합니다.
 31. **Angular Filter**: Output Detector의 각도 필터 항목은 미구현입니다(기존 Detector 공통).
-32. **Effective Serration + Fast MC 잔여 수지**: 5 W 입력에서 상대 −1.1e−5 (2,000 rays)가 Base Commit
-    `de69745` 에서도 재현되는 기존 현상입니다. Extraction과 무관하며 CP5에서 다룹니다.
+32. ~~**Effective Serration + Fast MC 잔여 수지**: 5 W 입력에서 상대 −1.1e−5 (2,000 rays)~~ — **CP5에서
+    해결**. Russian Roulette 가중치(생존 시 1/p)가 물리 버킷에만 반영되던 회계 누락이 원인이었고,
+    `EnergyReport.estimator` + `conservationError`로 원장을 완결해 단일 실행에서 1e−14~1e−12 수준의
+    보존을 확인했습니다([`R21-CP5-ENERGY-BALANCE.md`](R21-CP5-ENERGY-BALANCE.md)). Fast MC의 원장 차이는
+    이제 “추정량 가중치”로 분리 표기됩니다.
 33. **Custom Map 좌표**: Map은 LGP Local Coordinate(X 0…L, Y −W/2…W/2) 기준이며, PNG/Grayscale Import는
     구현하지 않았습니다(CSV 필수 지원만).
