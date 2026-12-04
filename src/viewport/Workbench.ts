@@ -42,6 +42,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { resolveDetectors } from '../engine/detector';
 import { buildScene } from '../engine/geometry';
 import { isGuardKind, lgpPart } from '../engine/parts';
+import type { PartConfig } from '../engine/parts';
 import type { ImportedMeshData } from '../engine/cad/imported';
 import { snapDetectorX } from '../engine/remeasure';
 import type { Scene } from '../engine/geometry';
@@ -183,6 +184,15 @@ export class Workbench {
   private project: ProjectFile | null = null;
   /** CP4 — world-space tessellation of imported Parts, keyed by Part ID. */
   private importedMeshes: Record<string, ImportedMeshData | undefined> = {};
+  /**
+   * CP1 §2.3 — CAD Kernel tessellation of the native physical Parts, keyed by
+   * Part ID. Every physical body (LGP, LED, Reflector, all Guards, extra CAD
+   * Parts) is drawn from this mesh; the Box/Plane paths are only the analytic
+   * B-Rep fallback used until the kernel has answered.
+   */
+  private nativeMeshes: Record<string, ImportedMeshData | undefined> = {};
+  /** Evidence attribute: 'kernel' when every visible physical Part came from CAD. */
+  private meshSource: 'kernel' | 'analytic' | 'mixed' = 'analytic';
   private opticalScene: Scene | null = null;
   private settings: ViewSettings = {
     projection: 'perspective',
@@ -333,6 +343,47 @@ export class Workbench {
     this.buildGeometry();
   }
 
+  /** CP1 §2.3 — native Part tessellation from the CAD Kernel (CAD Worker). */
+  setNativeMeshes(meshes: Record<string, ImportedMeshData | undefined>): void {
+    this.nativeMeshes = meshes;
+    this.buildGeometry();
+  }
+
+  /** Which geometry source the current picture was built from (UAT-01 evidence). */
+  meshSourceReport(): 'kernel' | 'analytic' | 'mixed' {
+    return this.meshSource;
+  }
+
+  /** World-space tessellation of one Part, if it belongs to the current revision. */
+  private partMeshData(part: PartConfig): ImportedMeshData | null {
+    const data =
+      part.geometrySource === 'imported' ? this.importedMeshes[part.id] : this.nativeMeshes[part.id];
+    if (!data || data.revision !== part.geometryRevision || data.positions.length === 0) return null;
+    return data;
+  }
+
+  /** Mesh of a physical Part as a Three.js geometry (triangles + smooth normals). */
+  private meshGeometry(data: ImportedMeshData): BufferGeometry {
+    const geo = new BufferGeometry();
+    const position = new Float32BufferAttribute(
+      data.positions instanceof Float32Array ? data.positions : new Float32Array(data.positions),
+      3,
+    );
+    geo.setAttribute('position', position);
+    if (data.normals && data.normals.length === data.positions.length) {
+      geo.setAttribute(
+        'normal',
+        new Float32BufferAttribute(
+          data.normals instanceof Float32Array ? data.normals : new Float32Array(data.normals),
+          3,
+        ),
+      );
+    } else {
+      geo.computeVertexNormals();
+    }
+    return geo;
+  }
+
   setView(settings: ViewSettings): void {
     const previous = this.settings;
     this.settings = settings;
@@ -442,6 +493,21 @@ export class Workbench {
     this.orthographic.top = r;
     this.orthographic.bottom = -r;
     this.orthographic.updateProjectionMatrix();
+  }
+
+  /**
+   * Screen position (client px) of a detector plane's centre. Used by the UAT
+   * harness to perform a real mouse Drag on the plane (UAT-05).
+   */
+  detectorScreenPoint(id: string): { x: number; y: number } | null {
+    const entry = this.detectorMeshes.get(id);
+    if (!entry) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const p = entry.mesh.position.clone().project(this.camera);
+    return {
+      x: rect.left + ((p.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - p.y) / 2) * rect.height,
+    };
   }
 
   screenshot(): string {
@@ -555,7 +621,9 @@ export class Workbench {
     const size = new Vector3(max.x - min.x, max.y - min.y, max.z - min.z);
     const center = new Vector3((min.x + max.x) / 2, 0, 0);
 
-    const lgpReplaced = lgpPart(this.project)?.geometrySource === 'imported';
+    const kernelParts = this.buildKernelBodies(palette);
+    const lgpReplaced =
+      lgpPart(this.project)?.geometrySource === 'imported' || kernelParts.has('part-lgp');
     const lgpGeo = new BoxGeometry(size.x, size.y, size.z);
     const lgpMat = new MeshPhongMaterial({
       color: palette.lgp,
@@ -590,8 +658,8 @@ export class Workbench {
     this.buildDetectors(palette);
     this.buildParts(palette);
 
-    // Reflector
-    if (scene.reflector && this.settings.showReflector) {
+    // Reflector (analytic fallback — the kernel body is drawn above)
+    if (scene.reflector && this.settings.showReflector && !kernelParts.has('part-reflector')) {
       const r = scene.reflector;
       const w = r.xMax - r.xMin;
       const h = r.yMax - r.yMin;
@@ -619,10 +687,13 @@ export class Workbench {
       this.geometryGroup.add(border);
     }
 
-    // LEDs
+    // LEDs (analytic fallback — the kernel bodies are drawn above)
     const led = this.project.lightSources[0];
     const ledX = -(led.gap + Math.max(0, led.offsetX));
-    for (let i = 0; i < led.count; i++) {
+    const kernelLeds = this.project.parts.some(
+      (p) => p.kind === 'led' && kernelParts.has(p.id) && p.visible,
+    );
+    for (let i = 0; i < led.count && !kernelLeds; i++) {
       const y = (i - (led.count - 1) / 2) * led.pitch + led.offsetY;
       const geo = new BoxGeometry(0.7, led.emittingWidth, led.emittingHeight);
       const mat = new MeshPhongMaterial({
@@ -667,6 +738,115 @@ export class Workbench {
     this.buildLabels(scene, palette);
     this.applyVisibility();
     this.applyCamera();
+  }
+
+  /**
+   * CP1 §2.3 — draw every physical Part from its CAD Kernel tessellation.
+   *
+   * The rendered surface is the B-Rep surface: same triangles the kernel produced,
+   * same Part revision the optical solver uses. Only the Virtual Detector, the
+   * Axis Gizmo and the Shading Reference keep their Three.js primitives.
+   */
+  private buildKernelBodies(palette: Palette): Set<string> {
+    const done = new Set<string>();
+    if (!this.project) return done;
+    let kernel = 0;
+    let analytic = 0;
+    for (const part of this.project.parts) {
+      if (!part.visible) continue;
+      if (part.kind === 'led-array') continue; // template, the instances are drawn
+      const data = this.partMeshData(part);
+      if (!data) {
+        analytic += 1;
+        continue;
+      }
+      kernel += 1;
+      const geo = this.meshGeometry(data);
+      let material: MeshPhongMaterial;
+      let opacity = 1;
+      let renderOrder = 2;
+      switch (part.kind) {
+        case 'lgp':
+          opacity = this.settings.lgpOpacity;
+          material = new MeshPhongMaterial({
+            color: palette.lgp,
+            emissive: new Color(palette.lgpEdge),
+            emissiveIntensity: this.theme === 'dark' ? 0.12 : 0.05,
+            transparent: true,
+            opacity,
+            shininess: 70,
+            specular: new Color(0xffffff),
+            depthWrite: false,
+            side: DoubleSide,
+          });
+          renderOrder = 1;
+          break;
+        case 'reflector':
+          opacity = this.theme === 'dark' ? 0.45 : 0.55;
+          material = new MeshPhongMaterial({
+            color: palette.reflector,
+            emissive: new Color(palette.reflector),
+            emissiveIntensity: this.theme === 'dark' ? 0.35 : 0.2,
+            specular: new Color(0xffffff),
+            shininess: 90,
+            transparent: true,
+            opacity,
+            side: DoubleSide,
+            depthWrite: false,
+          });
+          break;
+        case 'led':
+          material = new MeshPhongMaterial({
+            color: palette.led,
+            emissive: new Color(palette.ledCore),
+            emissiveIntensity: 1.0,
+            shininess: 40,
+          });
+          break;
+        default:
+          opacity = part.enabled ? (this.theme === 'dark' ? 0.3 : 0.22) : 0.08;
+          material = new MeshPhongMaterial({
+            color: palette.guard,
+            emissive: new Color(palette.guard),
+            emissiveIntensity: this.theme === 'dark' ? 0.2 : 0.08,
+            transparent: true,
+            opacity,
+            side: DoubleSide,
+            depthWrite: false,
+          });
+          break;
+      }
+      if (part.kind === 'lgp' && !this.settings.showLgp) material.visible = false;
+      if (part.kind === 'reflector' && !this.settings.showReflector) material.visible = false;
+      if (isGuardKind(part.kind) && !this.settings.showGuards) material.visible = false;
+      const mesh = new Mesh(geo, material);
+      mesh.userData.object =
+        part.kind === 'lgp'
+          ? 'lgp'
+          : part.kind === 'reflector'
+            ? 'reflector'
+            : part.kind === 'led'
+              ? 'led'
+              : `part:${part.id}`;
+      mesh.renderOrder = renderOrder;
+      this.geometryGroup.add(mesh);
+      if (part.kind === 'lgp' || isGuardKind(part.kind)) {
+        const edges = new LineSegments(
+          new EdgesGeometry(geo),
+          new LineBasicMaterial({
+            color: part.kind === 'lgp' ? palette.lgpEdge : palette.guard,
+            transparent: true,
+            opacity: part.kind === 'lgp' ? 0.5 : part.enabled ? 0.55 : 0.2,
+          }),
+        );
+        edges.renderOrder = 3;
+        this.geometryGroup.add(edges);
+      }
+      done.add(part.id);
+    }
+    this.meshSource = kernel > 0 && analytic === 0 ? 'kernel' : kernel > 0 ? 'mixed' : 'analytic';
+    this.renderer.domElement.dataset.meshSource = this.meshSource;
+    return done;
   }
 
   private buildDetectors(palette: Palette): void {
@@ -742,6 +922,7 @@ export class Workbench {
     if (!this.project || !this.settings.showGuards) return;
     for (const part of this.project.parts) {
       if (!part.visible) continue;
+      if (this.partMeshData(part)) continue; // drawn from the CAD kernel mesh
       if (part.geometrySource === 'imported' && part.cad) {
         const data = this.importedMeshes[part.id];
         if (data && data.revision === part.geometryRevision && data.positions.length > 0) {

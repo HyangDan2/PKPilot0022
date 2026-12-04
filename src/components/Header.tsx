@@ -155,7 +155,7 @@ export function Toolbar({
         </span>
         <div className="brand-text">
           <span className="brand-name">LUMINÉA</span>
-          <span className="brand-sub">GEISLI Engine v1.0</span>
+          <span className="brand-sub">GEISLI Engine v2.0</span>
         </div>
       </div>
 

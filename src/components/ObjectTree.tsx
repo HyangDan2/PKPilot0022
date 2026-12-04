@@ -14,6 +14,9 @@ interface ObjectTreeProps {
   /** CP1 — Part CRUD entry points. */
   onCreatePart?: () => void;
   onTogglePart?: (partId: string, enabled: boolean) => void;
+  /** CP2 §4.4 — BLU structure presets. */
+  onApplyPreset?: (id: 'open-lgp' | 'entrance-shielded-blu' | 'edge-wrapped-blu') => void;
+  onToggleVisibility?: (partId: string, visible: boolean) => void;
 }
 
 interface Row {
@@ -35,7 +38,16 @@ const num = (v: number, digits = 2): string => {
  * Each row carries only the summary value an engineer reads at a glance; the
  * full property list lives in the drawer for the selected object.
  */
-export function ObjectTree({ project, selection, onSelect, onNavigate, onCreatePart, onTogglePart }: ObjectTreeProps) {
+export function ObjectTree({
+  project,
+  selection,
+  onSelect,
+  onNavigate,
+  onCreatePart,
+  onTogglePart,
+  onApplyPreset,
+  onToggleVisibility,
+}: ObjectTreeProps) {
   const led = activeLed(project);
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
@@ -184,6 +196,28 @@ export function ObjectTree({ project, selection, onSelect, onNavigate, onCreateP
         </button>
         <span className="tree-note">{project.parts.length} Parts</span>
       </div>
+      {onApplyPreset && (
+        <div className="preset-row tree-presets" data-testid="blu-presets">
+          {(
+            [
+              ['open-lgp', 'Open LGP'],
+              ['entrance-shielded-blu', 'Entrance Shielded'],
+              ['edge-wrapped-blu', 'Edge Wrapped'],
+            ] as Array<['open-lgp' | 'entrance-shielded-blu' | 'edge-wrapped-blu', string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`preset ${project.blueprint?.preset === id ? 'active' : ''}`}
+              onClick={() => onApplyPreset(id)}
+              data-testid={`preset-${id}`}
+              title={id === 'open-lgp' ? 'R1/R2 회귀 기준 구조' : '실제 BLU 입광부 구조'}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="tree-body" role="tree" aria-label="Optical model">
         <div className="tree-root">Optical Model</div>
         {rows.map((row) => (
@@ -203,6 +237,25 @@ export function ObjectTree({ project, selection, onSelect, onNavigate, onCreateP
           >
             <span className="tree-label">{row.label}</span>
             <span className="tree-summary">{row.summary}</span>
+            {row.selection?.kind === 'part' && onToggleVisibility && (
+              <span
+                className={`tree-switch vis ${project.parts.find((p) => p.id === row.selection?.partId)?.visible ? 'on' : ''}`}
+                role="switch"
+                aria-checked={project.parts.find((p) => p.id === row.selection?.partId)?.visible ?? false}
+                aria-label="Visibility"
+                tabIndex={0}
+                title="Viewport 표시 (Optical Enable과 독립)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const partId = row.selection?.partId;
+                  if (!partId) return;
+                  const part = project.parts.find((p) => p.id === partId);
+                  onToggleVisibility(partId, !part?.visible);
+                }}
+              >
+                {project.parts.find((p) => p.id === row.selection?.partId)?.visible ? 'V' : '—'}
+              </span>
+            )}
             {row.selection?.kind === 'part' && (
               <span
                 className={`tree-switch ${project.parts.find((p) => p.id === row.selection?.partId)?.enabled ? 'on' : ''}`}
