@@ -12,6 +12,8 @@ export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'];
 
 import { createDefaultParts, ensureParts } from './parts';
 import type { PartConfig } from './parts';
+import { createExtractionConfig, validateExtraction } from './extraction';
+import type { ExtractionConfig } from './extraction';
 
 export type SourceType = 'point' | 'rectangular';
 export type DistributionKind = 'lambertian' | 'generalized-lambertian' | 'uniform' | 'custom';
@@ -20,7 +22,15 @@ export type DistributionAxis = 'horizontal' | 'vertical' | 'both';
 export type ShadingMode = 'reference' | 'absorbing' | 'reflecting';
 /** RC1 shading modes accepted on import and migrated forward. */
 export type LegacyShadingMode = 'physical';
-export type DetectorType = 'yz-plane' | 'xy-surface' | 'xz-section' | 'entrance';
+/**
+ * R2.1 CP3 — detector classification by measurement purpose (WP-05 §5.1):
+ *   entrance    — first entry + Fresnel accounting
+ *   yz-plane    — internal propagation / mixing (Internal YZ)
+ *   xy-surface  — top-surface interface plane
+ *   output-xy   — Output XY detector in the air above the LGP top face
+ *   xz-section  — centre section through the thickness
+ */
+export type DetectorType = 'yz-plane' | 'xy-surface' | 'xz-section' | 'entrance' | 'output-xy';
 export type CrossingMode = 'forward' | 'backward' | 'net';
 
 export interface LgpConfig {
@@ -303,6 +313,12 @@ export interface ProjectFile {
   serration: SerrationConfig;
   /** R2 CP4/CP6 — original STEP sources of the Imported Parts. */
   cadSources: CadSource[];
+  /**
+   * R2.1 CP1 — Effective Extraction Pattern of the LGP Bottom Surface
+   * (WO-R21-EXTRACTION-QA WP-01/WP-02). Append-only: an older project file
+   * without this block is migrated to the disabled default.
+   */
+  extraction: ExtractionConfig;
   /** WO-R2-POC-CORRECTION §8 — tessellation quality of the render/optical mesh. */
   tessellation?: TessellationConfig;
   /** WO-R2-POC-CORRECTION §4.4 — the BLU structure preset last applied. */
@@ -424,6 +440,7 @@ export function createDefaultProject(): ProjectFile {
       preservePower: true,
     },
     cadSources: [],
+    extraction: createExtractionConfig(),
     tessellation: { preset: 'standard' },
   };
   project.parts = createDefaultParts(project);
@@ -631,6 +648,15 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
       Array.isArray(raw.parts) && raw.parts.length ? (raw.parts as PartConfig[]) : [],
     serration: { ...base.serration, ...(raw.serration ?? {}) },
     cadSources: Array.isArray(raw.cadSources) ? raw.cadSources : [],
+    extraction: {
+      ...createExtractionConfig(),
+      ...(raw.extraction ?? {}),
+      segments:
+        Array.isArray(raw.extraction?.segments) && raw.extraction.segments.length > 0
+          ? raw.extraction.segments
+          : createExtractionConfig().segments,
+      map: raw.extraction?.map ?? null,
+    },
     tessellation: { ...base.tessellation, ...(raw.tessellation ?? {}) },
     blueprint: raw.blueprint,
   }) as ProjectFile;
@@ -684,6 +710,12 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
     applied.push('analysis: sampling-confidence thresholds added');
   } else {
     project.analysis.confidence = { ...DEFAULT_CONFIDENCE, ...project.analysis.confidence };
+  }
+
+  // R2.1 CP1 — a 1.3.0 file has no extraction block: the migrated default is
+  // disabled, so an old project keeps producing exactly the old result.
+  if (!raw.extraction) {
+    applied.push('extraction: disabled default added (LGP Bottom Surface pattern)');
   }
 
   // Detector filter defaults (schema 1.0.0 files always carried them, but be safe).
@@ -749,8 +781,8 @@ export function validateProject(input: unknown): ValidationResult {
     if (typeof d?.id !== 'string' || d.id.length === 0) errors.push(`${tag}.id is required.`);
     else if (detectorIds.has(d.id)) errors.push(`${tag}.id "${d.id}" is duplicated.`);
     else detectorIds.add(d.id);
-    if (!['yz-plane', 'xy-surface', 'xz-section', 'entrance'].includes(d?.type)) {
-      errors.push(`${tag}.type must be yz-plane, xy-surface, xz-section or entrance.`);
+    if (!['yz-plane', 'xy-surface', 'xz-section', 'entrance', 'output-xy'].includes(d?.type)) {
+      errors.push(`${tag}.type must be yz-plane, xy-surface, xz-section, entrance or output-xy.`);
     }
     if (!isNum(d?.position)) errors.push(`${tag}.position must be a finite number.`);
     if (!d?.area || !isNum(d.area.u) || d.area.u <= 0 || !isNum(d.area.v) || d.area.v <= 0) {
@@ -974,6 +1006,17 @@ export function validateProject(input: unknown): ValidationResult {
   for (const [i, part] of parts.entries()) {
     if (part?.geometrySource === 'imported' && part.cad && cadSources.length > 0 && !cadHashes.has(part.cad.hash)) {
       warnings.push(`parts[${i}] references a STEP hash that is not in cadSources — B-Rep cannot be rebuilt.`);
+    }
+  }
+
+  // R2.1 CP1 — extraction pattern block (optional; older files are migrated).
+  if (p.extraction !== undefined) {
+    if (typeof p.extraction !== 'object' || p.extraction === null) {
+      errors.push('extraction must be an object.');
+    } else {
+      const check = validateExtraction(p.extraction as ExtractionConfig, p as ProjectFile);
+      errors.push(...check.errors);
+      warnings.push(...check.warnings);
     }
   }
 

@@ -68,7 +68,9 @@ export type InteractionType =
   | 'lambertian-reflect'
   | 'absorption'
   | 'escape'
-  | 'termination';
+  | 'termination'
+  /** R2.1 CP1 — a pattern (extraction) scattering event on the LGP bottom face. */
+  | 'extraction-scatter';
 
 export type Medium = 'air' | 'lgp' | 'cad';
 
@@ -194,6 +196,15 @@ export interface EnergyReport {
   /** absorbed share is already inside `absorbed` and the reflected share is not */
   /** an energy bucket (it is still being traced). */
   guard?: { incident: number; absorbed: number; reflected: number };
+  /**
+   * R2.1 CP3 — Output Surface Accounting (WP-05 §5.2). Six separate values, so a
+   * TIR event can never be read as output and a re-entry is never counted twice.
+   */
+  output?: OutputSurfaceAccounting;
+  /** R2.1 CP1 — Effective Extraction Pattern accounting (WP-01 §1.5). */
+  extraction?: ExtractionAccounting;
+  /** R2.1 CP3 — power that finally left the assembly through the LGP end face. */
+  endFaceLeakage?: number;
   topLeakage: number;
   bottomLeakage: number;
   sideLeakage: number;
@@ -206,6 +217,39 @@ export interface EnergyReport {
   balanceError: number;
   /** balanceError / initial. */
   relativeError: number;
+}
+
+/**
+ * R2.1 CP3 — Output Surface Accounting (WP-05 §5.2).
+ *
+ *   incident         power incident on the LGP top face from inside
+ *   fresnelReflected power reflected there (TIR included — it is NOT output)
+ *   transmitted      power that actually crossed the top interface (Fresnel T)
+ *   reEntered        power that crossed the top interface back INTO the LGP
+ *   netOutput        transmitted − reEntered (surface-level net output)
+ *   finalEscaped     power that finally left the assembly through the top face
+ */
+export interface OutputSurfaceAccounting {
+  incident: number;
+  fresnelReflected: number;
+  transmitted: number;
+  reEntered: number;
+  netOutput: number;
+  finalEscaped: number;
+}
+
+/** R2.1 CP1 — Effective extraction pattern accounting. */
+export interface ExtractionAccounting {
+  /** Pattern was active in this run (Effective Extraction). */
+  active: boolean;
+  /** Surface hits inside the pattern domain (candidate extraction events). */
+  patternHits: number;
+  /** Hits where an extraction interaction actually occurred (sampled/weighted). */
+  patternInteractions: number;
+  /** Power carried by the scattered branches (W). */
+  scatteredPower: number;
+  /** Power absorbed by the pattern itself (W) — part of `absorbed`. */
+  absorbedPower: number;
 }
 
 export interface OpticalAccounting {

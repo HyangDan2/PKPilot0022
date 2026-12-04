@@ -121,6 +121,16 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     terminated: 0,
     residual: 0,
     accounted: 0,
+    topIncident: 0,
+    topReflected: 0,
+    topTransmitted: 0,
+    topReEntered: 0,
+    endFaceLeakage: 0,
+    patternHits: 0,
+    patternInteractions: 0,
+    patternScattered: 0,
+    patternAbsorbed: 0,
+    extractionActive: false,
   };
   for (const p of parts) {
     acc.initial += p.energy.initial;
@@ -145,6 +155,16 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.terminated += p.energy.terminated;
     acc.residual += p.energy.residual;
     acc.accounted += p.energy.accounted;
+    acc.topIncident += p.energy.output?.incident ?? 0;
+    acc.topReflected += p.energy.output?.fresnelReflected ?? 0;
+    acc.topTransmitted += p.energy.output?.transmitted ?? 0;
+    acc.topReEntered += p.energy.output?.reEntered ?? 0;
+    acc.endFaceLeakage += p.energy.endFaceLeakage ?? 0;
+    acc.patternHits += p.energy.extraction?.patternHits ?? 0;
+    acc.patternInteractions += p.energy.extraction?.patternInteractions ?? 0;
+    acc.patternScattered += p.energy.extraction?.scatteredPower ?? 0;
+    acc.patternAbsorbed += p.energy.extraction?.absorbedPower ?? 0;
+    acc.extractionActive = acc.extractionActive || (p.energy.extraction?.active ?? false);
   }
   const balanceError = acc.initial - acc.accounted;
   const {
@@ -158,6 +178,16 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     guardReflected,
     opticalGuided,
     opticalResidual,
+    topIncident,
+    topReflected,
+    topTransmitted,
+    topReEntered,
+    endFaceLeakage,
+    patternHits,
+    patternInteractions,
+    patternScattered,
+    patternAbsorbed,
+    extractionActive,
     ...rest
   } = acc;
   return {
@@ -179,6 +209,22 @@ function mergeEnergy(parts: Part[]): EnergyReport {
       reEntry: entranceReEntry,
     },
     guard: { incident: guardIncident, absorbed: guardAbsorbed, reflected: guardReflected },
+    output: {
+      incident: topIncident,
+      fresnelReflected: topReflected,
+      transmitted: topTransmitted,
+      reEntered: topReEntered,
+      netOutput: topTransmitted - topReEntered,
+      finalEscaped: rest.topLeakage,
+    },
+    extraction: {
+      active: extractionActive,
+      patternHits,
+      patternInteractions,
+      scatteredPower: patternScattered,
+      absorbedPower: patternAbsorbed,
+    },
+    endFaceLeakage,
     balanceError,
     relativeError: acc.initial > 0 ? balanceError / acc.initial : 0,
   };

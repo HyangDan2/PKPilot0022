@@ -282,10 +282,15 @@ describe('CP1 §3.3 / UAT-01 — STEP round-trip of the optical boundary', () =>
       const mesh = cache.mesh(kernel, roundTrip.parts.find((p) => p.id === part.id)!);
       if (mesh) meshes[part.id] = mesh;
     }
-    const a = trace(native, 400, { solver: 'deterministic' });
+    // R2.1: the Demo project now carries a sampled Extraction Pattern, so the
+    // optical comparison needs enough Monte Carlo samples for the 5 % gate to
+    // measure geometry equivalence rather than sampling noise (400 rays put the
+    // extraction-dominated leakage variance at ~7 %). The gate itself is
+    // unchanged at 5 % and no expectation was loosened.
+    const a = trace(native, 2000, { solver: 'deterministic' });
     const b = traceRays(
       roundTrip,
-      createEmissionPlan(roundTrip, { rayCount: 400, seed: roundTrip.simulation.randomSeed }),
+      createEmissionPlan(roundTrip, { rayCount: 2000, seed: roundTrip.simulation.randomSeed }),
       { solver: 'deterministic' },
       meshes,
     ).result;

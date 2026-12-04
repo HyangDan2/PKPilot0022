@@ -356,3 +356,62 @@ Entrance Detector는 입사 광량이 아니라 **Fresnel Transmitted Power**를
 - Trace / Distribution Simulation / Sweep 결과는 각각 독립 보관하며 서로 덮어쓰지 않습니다.
 - Worker는 요청의 Run ID를 응답에 그대로 에코하고, 메인 스레드는 현재 Run ID와 다른 응답을 폐기합니다.
   Cancel 이후 도착한 지연 메시지가 최신 결과를 덮어쓸 수 없습니다.
+
+---
+
+## 16. Effective Extraction Pattern (R2.1 / GEISLI v2.1)
+
+### 16.1 정의
+
+LGP 하부면의 Dot/Printed/Laser Pattern을 등가 광학 물성으로 다룹니다. 실제 Dot Geometry를 생성하지
+않습니다(§20 Scope Exclusion).
+
+```
+P_ext(x, y) ∈ [0, 1]        LGP Local Coordinate (X 입광면 0 → L, Y 중심 0 ± W/2)
+Incident = Scattered + Absorbed
+```
+
+- Pattern Surface: LGP Bottom Surface. STEP-imported LGP는 하향 법선 Face를 자동 식별합니다.
+- P_ext는 **유효 산란 상호작용 확률**이며 최종 출광 효율과 같지 않습니다.
+- Pattern Absorptance 기본값 0 (Advanced에서 조절).
+
+### 16.2 확률과 가중치
+
+| Solver | 처리 |
+| --- | --- |
+| Fast Monte Carlo | `rng < P_ext` 로 상호작용을 한 번 샘플링, Ray는 Power 유지 |
+| Deterministic | 동일하게 Lobe를 샘플링하고 Fresnel 분기만 전부 추적 |
+
+확률 선택과 Power Weight를 동시에 적용하지 않습니다. Pattern 상호작용으로 광량이 생성되지 않으며,
+산란된 광선은 내부로 진행해 Snell/Fresnel/TIR/Reflector/Guard 연산을 그대로 받습니다.
+
+### 16.3 산란 모델
+
+- Lambertian (기본): 내부 법선 기준 Cosine-weighted 반구. E[cosθ] = 2/3.
+- Directional: 내부 법선에서 정해진 각도·방위의 Cone.
+- Mixed: (1 − diffuse) Specular + diffuse Cosine. 단일 방향 샘플로 분기 폭증을 막습니다.
+
+### 16.4 Pattern 종류
+
+`None` · `Uniform` · `Linear Gradient` · `Nonlinear Gradient(u^γ)` · `Segmented` · `Custom Map(CSV,
+Bilinear, Normalization)`. Shading Area는 기본 제외(`x < shadingLength ⇒ P_ext = 0`)이며 해제할 수
+있습니다. Pattern Start는 Shading Length에 자동 연동하거나 수동 지정합니다.
+
+### 16.5 Output Surface Accounting
+
+```
+Incident(Top) = Fresnel Reflected(TIR 포함) + Transmitted          (결정론)
+Net Surface Output = Transmitted − Re-entered
+Final Escaped = 상부로 최종 이탈한 광량
+Output Efficiency = Net Surface Output / LED Input Power
+Extraction Efficiency = Net Surface Output / First-entry Coupled Power
+```
+
+TIR은 출광량이 아니며, 재입광 광량은 최종 출광량에 중복 산입하지 않습니다. 모든 지표는 Radiometric
+(W, W/mm², %) 이며 Photometric Calibration 없이 cd/m²로 표기하지 않습니다.
+
+### 16.6 Physical CAD Pattern
+
+`Pattern Mode = Physical CAD` 이면 해당 Surface에서 Effective Extraction을 적용하지 않습니다(중복
+적용 금지). Effective Pattern은 CAD Geometry를 변경하지 않으므로 STEP Export에는 기본 LGP 형상만
+포함되고 확률 Map과 광학 속성은 Project JSON / `.luminea.zip` 에 저장됩니다.

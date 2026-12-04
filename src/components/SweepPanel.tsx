@@ -36,11 +36,13 @@ const OBJECTIVES: Array<{ value: SweepObjective; label: string }> = [
   { value: 'uniformity', label: 'Max uniformity' },
   { value: 'guided', label: 'Max guided power' },
   { value: 'mixing', label: 'Min mixing distance' },
+  { value: 'outputUniformity', label: 'Max Output Uniformity' },
+  { value: 'outputEfficiency', label: 'Max Output Efficiency' },
 ];
 
 const PARAM_OPTIONS = SWEEP_PARAMS.map((p) => ({
   value: p.id,
-  label: `${p.group === 'angular' ? '∠' : '▭'} ${p.label}`,
+  label: `${p.group === 'angular' ? '∠' : p.group === 'extraction' ? '◇' : '▭'} ${p.label}`,
 }));
 
 const metricValue = (c: SweepCaseResult, objective: SweepObjective): number => {
@@ -53,6 +55,10 @@ const metricValue = (c: SweepCaseResult, objective: SweepObjective): number => {
       return c.kpi.guidedPower;
     case 'mixing':
       return c.kpi.mixing.distanceMm ?? Number.NaN;
+    case 'outputUniformity':
+      return c.output?.uniformity?.uniformity ?? 0;
+    case 'outputEfficiency':
+      return c.output?.outputEfficiency ?? 0;
     case 'balanced':
     default:
       return c.score;
@@ -69,6 +75,10 @@ const metricLabel = (objective: SweepObjective): string => {
       return 'Guided power (W)';
     case 'mixing':
       return 'Mixing distance (mm)';
+    case 'outputUniformity':
+      return 'Output uniformity (min/max)';
+    case 'outputEfficiency':
+      return 'Output efficiency';
     case 'balanced':
     default:
       return 'Balanced score';
@@ -434,6 +444,31 @@ export function SweepPanel({
               />
             </Field>
           )}
+          <RangeField
+            label="Min Output Efficiency"
+            min={0}
+            max={0.9}
+            step={0.01}
+            digits={2}
+            value={config.constraints.minOutputEfficiency ?? 0}
+            onChange={(v) =>
+              setConfig({ constraints: { ...config.constraints, minOutputEfficiency: v } })
+            }
+            hint="출력 효율이 이 값보다 낮은 Case는 Best Case에서 제외합니다 (어둡고 균일한 오답 방지)."
+          />
+          <Field label="Min Output Power" unit="W" hint="0 = 제한 없음. Net Surface Output 기준입니다.">
+            <NumberInput
+              value={config.constraints.minOutputPower ?? 0}
+              min={0}
+              max={1000}
+              digits={3}
+              onChange={(v) =>
+                setConfig({
+                  constraints: { ...config.constraints, minOutputPower: v > 0 ? v : null },
+                })
+              }
+            />
+          </Field>
         </div>
 
         <div className="sweep-actions">

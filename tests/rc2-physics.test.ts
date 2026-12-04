@@ -21,6 +21,7 @@ import {
   parseProject,
 } from '../src/engine/project';
 import type { DetectorConfig, ProjectFile } from '../src/engine/project';
+import { createExtractionConfig } from '../src/engine/extraction';
 import { applySweepValue, caseValidity, executeSweepCase } from '../src/engine/sweep';
 import type { SweepConfig } from '../src/engine/sweep';
 import { traceRays } from '../src/engine/tracer';
@@ -433,6 +434,16 @@ describe('ADD-03 — result lifecycle isolation', () => {
     const c = createDefaultProject();
     c.detectors[0].sourceFilter = [1];
     expect(configHash(a)).not.toBe(configHash(c));
+    // R2.1 — the extraction pattern changes the traced paths, so it is physics
+    // content: enabling it (or editing the pattern) invalidates a stored result.
+    const e = createDefaultProject();
+    e.extraction = createExtractionConfig({
+      enabled: true,
+      mode: 'effective',
+      patternType: 'uniform',
+      uniformProbability: 0.2,
+    });
+    expect(configHash(a)).not.toBe(configHash(e));
   });
 
   it('marks a result stale after a geometry or config change', () => {

@@ -18,7 +18,9 @@
  * reproducible; the Demo project ships as Entrance Shielded BLU.
  */
 import { createDefaultProject } from './project';
-import type { ProjectFile } from './project';
+import type { ProjectFile, DetectorConfig } from './project';
+import { applyExtractionPreset } from './extraction';
+import { OUTPUT_DETECTOR_AIR_GAP_MM } from './detector';
 import {
   bumpGeometry,
   guardParts,
@@ -241,15 +243,50 @@ export function applyBluPreset(
 }
 
 /**
+ * R2.1 CP3/CP4 — make sure the project has an Output XY detector in the air
+ * above the LGP top face (WP-05 §5.3, WP-08). Existing detectors are untouched.
+ */
+export function ensureOutputDetector(project: ProjectFile): DetectorConfig {
+  const existing = project.detectors.find((d) => d.type === 'output-xy');
+  if (existing) return existing;
+  const { length: L, width: W, thickness: T } = project.geometry.lgp;
+  const detector: DetectorConfig = {
+    id: 'det-output',
+    name: 'Output XY (LGP top air)',
+    type: 'output-xy',
+    enabled: true,
+    primary: false,
+    autoPosition: true,
+    position: T / 2 + OUTPUT_DETECTOR_AIR_GAP_MM,
+    area: { u: L, v: W },
+    grid: { nu: 60, nv: 60 },
+    crossings: 'forward',
+    classificationFilter: 'all',
+    sourceFilter: 'all',
+    colorRange: null,
+  };
+  project.detectors.push(detector);
+  return detector;
+}
+
+/**
  * The Demo project the app opens with: the R1 BLU geometry with the Entrance
  * Shielded BLU structure applied and the auto solver.
  */
 export function createDemoProject(): ProjectFile {
   const project = createDefaultProject();
   applyBluPreset(project, 'entrance-shielded-blu');
-  project.metadata.name = 'Default Demo — Entrance Shielded BLU';
+  // R2.1 CP4 §8 — Integrated BLU Demo: Linear Gradient 5 % → 35 %, Fast Monte
+  // Carlo, Internal (shading edge) + Output (top air) detectors.
+  applyExtractionPreset(project, 'gradient-extraction');
+  ensureOutputDetector(project);
+  project.geometry.lgp = { length: 30, width: 30, thickness: 1.5 };
+  project.shading.length = 2;
+  project.simulation.solverMode = 'fast';
+  project.metadata.name = 'Default Demo — Entrance Shielded BLU (R2.1)';
   project.metadata.description =
-    'Edge-lit BLU demo (30 × 30 × 1.5 mm PMMA, 5 × 2 × 1 mm LEDs at 5 mm pitch) with the Entrance Shielded BLU housing: Upper Guard over LED rear → shading edge, side/rear/end walls and a 98 % reflector.';
-  project.simulation.solverMode = 'auto';
+    'Edge-lit BLU demo (30 × 30 × 1.5 mm PMMA, 5 × 2 × 1 mm LEDs at 5 mm pitch, 2 mm shading, 98 % reflector) with the Entrance Shielded BLU housing and a Linear Gradient extraction pattern 5 % → 35 % on the LGP bottom face.';
+  project.metadata.app = 'LUMINÉA R2.1.0-poc.1';
+  project.metadata.engine = 'GEISLI Engine v2.1';
   return project;
 }

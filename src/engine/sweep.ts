@@ -16,8 +16,8 @@
  * ray count and the same seed, so KPI differences come only from the swept
  * parameter (WO-06 §10.3).
  */
-import { computeKpi, profileAlongU } from './analysis';
-import type { KpiReport } from './analysis';
+import { computeKpi, computeOutputKpi, profileAlongU } from './analysis';
+import type { KpiReport, OutputKpiReport } from './analysis';
 import { createEmissionPlan } from './emission';
 import type { EmittedRay } from './emission';
 import { activeLed, activeReflector, cloneProject } from './project';
@@ -37,9 +37,17 @@ export type SweepParamId =
   | 'shadingLength'
   | 'reflectorAirGap'
   | 'reflectorExtension'
-  | 'reflectance';
+  | 'reflectance'
+  /** R2.1 CP4 — extraction pattern variables (WP-07). */
+  | 'startProb'
+  | 'endProb'
+  | 'uniformProb'
+  | 'gamma'
+  | 'patternStartX'
+  | 'patternEndX'
+  | 'patternAbsorptance';
 
-export type SweepGroup = 'angular' | 'geometry';
+export type SweepGroup = 'angular' | 'geometry' | 'extraction';
 export type SweepAxisKind = 'ray-angle' | 'distribution' | 'geometry';
 
 export interface SweepParamDef {
@@ -226,9 +234,115 @@ export const SWEEP_PARAMS: SweepParamDef[] = [
     step: 5,
     hint: '반사판 총 반사율입니다.',
   },
+  {
+    id: 'startProb',
+    label: 'Extraction Start Probability',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: '%',
+    min: 0,
+    max: 100,
+    digits: 2,
+    start: 2,
+    end: 20,
+    step: 2,
+    hint: 'Gradient/Uniform 패턴의 시작 추출 확률입니다. Extraction을 자동으로 켜고 Linear Gradient로 설정합니다.',
+  },
+  {
+    id: 'endProb',
+    label: 'Extraction End Probability',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: '%',
+    min: 0,
+    max: 100,
+    digits: 2,
+    start: 10,
+    end: 50,
+    step: 5,
+    hint: 'Gradient 패턴의 끝 추출 확률입니다.',
+  },
+  {
+    id: 'uniformProb',
+    label: 'Uniform Extraction Probability',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: '%',
+    min: 0,
+    max: 100,
+    digits: 2,
+    start: 2,
+    end: 20,
+    step: 2,
+    hint: 'Uniform 패턴의 추출 확률입니다. 패턴 타입을 Uniform으로 설정합니다.',
+  },
+  {
+    id: 'gamma',
+    label: 'Gradient Exponent γ',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: '',
+    min: 0.2,
+    max: 5,
+    digits: 2,
+    start: 0.5,
+    end: 2,
+    step: 0.25,
+    hint: 'Nonlinear Gradient의 지수입니다. γ↑ 후단 집중, γ↓ 전단 집중.',
+  },
+  {
+    id: 'patternStartX',
+    label: 'Pattern Start X',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: 'mm',
+    min: 0,
+    max: 40,
+    digits: 2,
+    start: 2,
+    end: 8,
+    step: 1,
+    hint: '패턴 시작 위치입니다. Shading 자동 연동을 해제합니다.',
+  },
+  {
+    id: 'patternEndX',
+    label: 'Pattern End X',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: 'mm',
+    min: 0.1,
+    max: 60,
+    digits: 2,
+    start: 20,
+    end: 30,
+    step: 2,
+    hint: '패턴 끝 위치입니다.',
+  },
+  {
+    id: 'patternAbsorptance',
+    label: 'Pattern Absorptance',
+    group: 'extraction',
+    kind: 'geometry',
+    unit: '%',
+    min: 0,
+    max: 100,
+    digits: 1,
+    start: 0,
+    end: 20,
+    step: 5,
+    hint: '패턴 자체의 흡수율입니다. 0 %이면 입사 = 산란으로 에너지가 보존됩니다.',
+  },
 ];
 
-export type SweepObjective = 'coupling' | 'uniformity' | 'guided' | 'mixing' | 'balanced';
+export type SweepObjective =
+  | 'coupling'
+  | 'uniformity'
+  | 'guided'
+  | 'mixing'
+  | 'balanced'
+  /** R2.1 CP4 — Surface Output objectives. */
+  | 'outputUniformity'
+  | 'outputEfficiency';
 
 export interface SweepAxisSpec {
   param: SweepParamId;
@@ -242,6 +356,13 @@ export interface SweepConstraints {
   minUniformity: number;
   /** Maximum acceptable mixing distance in mm (null = unconstrained). */
   maxMixingMm: number | null;
+  /**
+   * R2.1 CP4 — minimum Output Efficiency (net surface output / input power).
+   * Stops a "perfectly uniform but almost dark" design from becoming Best Case.
+   */
+  minOutputEfficiency?: number;
+  /** R2.1 CP4 — minimum net Surface Output Power (W, null = unconstrained). */
+  minOutputPower?: number | null;
 }
 
 export interface SweepConfig {
@@ -276,6 +397,8 @@ export interface SweepCaseResult {
   validity: SweepCaseValidity;
   /** Reason shown next to an excluded case. */
   validityNote: string;
+  /** R2.1 CP4 — Surface Output KPI of the case (WP-06). */
+  output?: OutputKpiReport;
 }
 
 export interface SweepResult {
@@ -349,6 +472,46 @@ export function applySweepValue(project: ProjectFile, param: SweepParamId, value
       break;
     case 'reflectance':
       activeReflector(p).reflectance = Math.max(0, Math.min(100, value)) / 100;
+      break;
+    case 'startProb':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.patternType = 'linear';
+      p.extraction.startProbability = Math.max(0, Math.min(100, value)) / 100;
+      break;
+    case 'endProb':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.patternType = 'linear';
+      p.extraction.endProbability = Math.max(0, Math.min(100, value)) / 100;
+      break;
+    case 'uniformProb':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.patternType = 'uniform';
+      p.extraction.uniformProbability = Math.max(0, Math.min(100, value)) / 100;
+      break;
+    case 'gamma':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.patternType = 'nonlinear';
+      p.extraction.gamma = Math.max(0.05, value);
+      break;
+    case 'patternStartX':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.autoStart = false;
+      p.extraction.startX = Math.max(0, value);
+      break;
+    case 'patternEndX':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.endX = Math.max(0.1, value);
+      break;
+    case 'patternAbsorptance':
+      p.extraction.enabled = true;
+      p.extraction.mode = 'effective';
+      p.extraction.absorptance = Math.max(0, Math.min(100, value)) / 100;
       break;
     case 'halfH':
       // PHY-FIX-04 / ADD-04 — H and V are independent. A 1-D H sweep never
@@ -468,6 +631,7 @@ export function executeSweepCase(
     bufferStride: Math.max(1, Math.ceil(built.rays.length / 400)),
   }, importedMeshes).result;
   const kpi = computeKpi(result, built.project);
+  const output = computeOutputKpi(result, built.project);
   const grid = result.detection.detectors.find((d) => d.id === 'det-primary') ?? result.detection.detectors[0];
   const profile = grid ? profileAlongU(grid) : null;
   const defA = sweepParam(config.axes[0].param);
@@ -479,6 +643,7 @@ export function executeSweepCase(
     b,
     label,
     kpi,
+    output,
     profile: profile ? Array.from(profile.values) : [],
     profileY: profile ? Array.from(profile.centres) : [],
     inputPower: result.energy.initial,
@@ -516,6 +681,12 @@ const feasible = (c: SweepCaseResult, config: SweepConfig): boolean => {
   if (config.constraints.maxMixingMm != null) {
     if (mix == null || mix > config.constraints.maxMixingMm) return false;
   }
+  // R2.1 CP4 — efficiency / output-power floors (WP-07 §7). A uniformity-only
+  // optimum that outputs almost no light must never become Best Case.
+  const minEff = config.constraints.minOutputEfficiency ?? 0;
+  if (minEff > 0 && c.output && c.output.outputEfficiency < minEff) return false;
+  const minPower = config.constraints.minOutputPower;
+  if (minPower != null && c.output && c.output.netOutputPower < minPower) return false;
   return true;
 };
 
@@ -539,6 +710,10 @@ function scoreOf(c: SweepCaseResult, config: SweepConfig, maxima: { guided: numb
       const mixNorm = mix == null ? 0 : 1 - Math.min(1, mix / Math.max(1e-9, maxima.mix));
       return 0.35 * u + 0.25 * eff + 0.2 * guidedNorm + 0.2 * mixNorm;
     }
+    case 'outputUniformity':
+      return c.output?.uniformity?.uniformity ?? 0;
+    case 'outputEfficiency':
+      return c.output?.outputEfficiency ?? 0;
     default:
       return 0;
   }
@@ -659,6 +834,13 @@ export function sweepCsv(result: SweepResult): string {
     'top_leakage_W',
     'bottom_leakage_W',
     'side_leakage_W',
+    'output_efficiency',
+    'extraction_efficiency',
+    'output_uniformity',
+    'net_output_power_W',
+    'end_face_leakage_W',
+    'pattern_absorption_W',
+    'output_uniformity_confidence',
     'absorbed_W',
     'residual_W',
     'energy_balance_rel',
@@ -696,6 +878,13 @@ export function sweepCsv(result: SweepResult): string {
       csvNum(c.kpi.leakage.top),
       csvNum(c.kpi.leakage.bottom),
       csvNum(c.kpi.leakage.side),
+      csvNum(c.output?.outputEfficiency ?? null),
+      csvNum(c.output?.extractionEfficiency ?? null),
+      csvNum(c.output?.uniformity?.uniformity ?? null),
+      csvNum(c.output?.netOutputPower ?? null),
+      csvNum(c.output?.endFaceLeakage ?? null),
+      csvNum(c.output?.patternAbsorption ?? null),
+      c.output?.uniformity?.confidence.level ?? '',
       csvNum(c.kpi.absorbed),
       csvNum(c.kpi.residual),
       csvNum(c.kpi.energyBalanceRelError),

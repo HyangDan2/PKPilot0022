@@ -133,3 +133,16 @@
 27. **프로젝트 크기**: `project.json`에 STEP 원문이 포함되고 `.luminea.zip`은 STORE(무압축)입니다.
     대형 STEP은 압축 저장이 필요합니다.
 28. **Guard 다중반사 비용**: Imported Guard 6면 500 rays 19.2 s(1.2 M segments). PoC 이후 최적화 과제.
+
+## R2.1 Extraction Optics (CP1~CP4)
+
+29. **Output 2D Uniformity vs Zero-bin**: 2-D Min/Max는 계약상 Zero-power Bin을 제외하지 않으므로 PoC
+    Ray 수(2k~100k)에서 0 %로 표시되고 Sampling Confidence가 `insufficient`가 될 수 있습니다. 설계
+    비교에는 ROI X 적분 Y-column Uniformity를 함께 사용합니다.
+30. **Imported LGP 상부 Output Accounting**: STEP-imported LGP의 상부면 이벤트는 6항 회계에 포함되지
+    않고 `Final Escaped`(topLeakage)로 보고됩니다. Pattern 적용(하부면)은 자동 식별로 동작합니다.
+31. **Angular Filter**: Output Detector의 각도 필터 항목은 미구현입니다(기존 Detector 공통).
+32. **Effective Serration + Fast MC 잔여 수지**: 5 W 입력에서 상대 −1.1e−5 (2,000 rays)가 Base Commit
+    `de69745` 에서도 재현되는 기존 현상입니다. Extraction과 무관하며 CP5에서 다룹니다.
+33. **Custom Map 좌표**: Map은 LGP Local Coordinate(X 0…L, Y −W/2…W/2) 기준이며, PNG/Grayscale Import는
+    구현하지 않았습니다(CSV 필수 지원만).
