@@ -1,8 +1,8 @@
 {
   "name": "pkpilot0022-luminea",
   "private": true,
-  "version": "1.0.0-rc.2",
-  "description": "LUMINÉA — 3D Optical Simulation Workbench, powered by GEISLI Engine v1.0",
+  "version": "2.0.0-poc.2",
+  "description": "LUMINÉA — 3D Optical Simulation Workbench, powered by GEISLI Engine v2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

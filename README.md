@@ -4,16 +4,35 @@
 
 LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이션 워크벤치입니다. Edge-lit BLU의
 협소한 LED 차폐영역(Shading Area)에서 발생하는 입광과 광혼합을 정량적으로 해석하기 위해
-**GEISLI Engine v1.0**을 사용합니다.
+**GEISLI Engine v2.0**을 사용합니다.
 
 | Item | Value |
 | --- | --- |
 | Project ID | PKPilot0022 |
-| Engine | GEISLI Engine v1.0 |
-| Release (this branch) | **R1.0.0-rc.2** + **R2 CAD PoC CP1~CP6** (`feat/r2-poc-cad`, Schema 1.3.0) |
-| Branch | `fix/r1-rc2-qualification` (base: `feat/r1-optical-workbench`) |
-| Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest |
-| Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`) |
+| Engine | GEISLI Engine v2.0 |
+| Release (this branch) | **R2.0.0-poc.2** — WO-R2-POC-CORRECTION (base `feat/r2-poc-cad` @ `0a4eab2`) |
+| Branch | `fix/r2-poc-geometry-performance` |
+| Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest · OpenCascade WASM |
+| Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`, 외부 요청 0건) |
+
+---
+
+## R2.0.0-poc.2 — Geometry Unification & Simulation Acceleration (this branch)
+
+| 항목 | 결과 |
+| --- | --- |
+| One Geometry | LGP·Reflector·6 Guards 광학면을 CAD B-Rep face에서 유도, 물리 부품은 CAD Kernel 텍셀레이션 메시로 렌더 |
+| Guard Air Gap | LGP 경계 → 내측면. 두께 변경이 광학 경계를 움직이지 않음 (0.25 mm 오차 제거) |
+| BLU 프리셋 | Open LGP / **Entrance Shielded BLU(Demo 기본)** / Edge Wrapped BLU |
+| Fast Solver | 확률 Fresnel + Russian Roulette + 무할당 SceneIndex + LGP slab |
+| Guard ON 500 rays | **107.6 ms** (기존 19.259 s ≈ 179×, 목표 ≤ 1 s) |
+| 정확도 (100k) | Coupling −0.04 % · Guided −0.02 % · Escape +1.12 % · Absorbed +0.14 % (vs Deterministic) |
+| Interactive Detector | Drag Preview → Commit → Exact cache 재계측 / Cache 불완전 시 Full-resolution 자동 (Auto Update 기본 ON) |
+| 검증 | 단위 200/200 · 브라우저 UAT 23/23 · `tsc --noEmit` · `vite build` |
+
+최종 보고서: [`docs/FINAL-REPORT-WO-R2-POC-CORRECTION.md`](docs/FINAL-REPORT-WO-R2-POC-CORRECTION.md) ·
+라이선스: [`docs/THIRD-PARTY-LICENSES.md`](docs/THIRD-PARTY-LICENSES.md) ·
+성능: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)
 
 ---
 
@@ -264,5 +283,6 @@ E2E는 `scripts/e2e.py`가 `dist/`를 `test-site/PKPilot0022/`로 복사해 실�
 
 ## License / Credit
 
-© 2026 HD2Lab. LUMINÉA / GEISLI Engine v1.0. Synthetic demo geometry는 개발 검증용이며 실제 제품
-사양이 아닙니다.
+© 2026 HD2Lab. LUMINÉA / GEISLI Engine v2.0. Synthetic demo geometry는 개발 검증용이며 실제 제품
+사양이 아닙니다. 제3자 구성요소(OpenCascade WASM LGPL-2.1-only · three/React MIT)의 고지와 교체 조건은
+[`docs/THIRD-PARTY-LICENSES.md`](docs/THIRD-PARTY-LICENSES.md)를 참조하십시오.

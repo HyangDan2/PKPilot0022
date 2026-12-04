@@ -1,4 +1,31 @@
-# Release Notes — LUMINÉA R1.0.0-rc.2
+# Release Notes — LUMINÉA R2.0.0-poc.2
+
+**Release date**: 2026-12-04
+**Branch**: `fix/r2-poc-geometry-performance`
+**Base**: `feat/r2-poc-cad` @ `0a4eab29e5f1224208831ca69073b8481de7b9e2`
+**Work Order**: WO-R2-POC-CORRECTION
+**Engine**: GEISLI Engine v2.0
+**Status**: PoC — PO 승인 전 `main` 머지·정식 배포 금지
+
+## Highlights
+
+- **One Geometry** — LGP/Reflector/6 Guards의 광학면을 CAD B-Rep face에서 유도. 물리 부품은 CAD Kernel
+  텍셀레이션 메시로 렌더(`data-mesh-source=kernel`), Box/Plane 렌더 경로 제거(Virtual Detector·Gizmo·
+  Shading Reference 제외). Guard 내측면 = Solid Centre − 두께/2, Air Gap 두께 독립.
+- **Realistic BLU** — 3개 프리셋(Open LGP / Entrance Shielded BLU / Edge Wrapped BLU). Demo 기본은
+  Entrance Shielded BLU. Lower Guard↔Reflector 광학면 중복 없음. Optical Accounting 7항목 분리.
+- **Fast Simulation** — `solver: deterministic | fast | auto`. 확률 Fresnel + Russian Roulette +
+  무할당 SceneIndex + LGP slab. Guard ON 500 rays 19.259 s → **107.6 ms**.
+- **Interactive Detector** — Drag Preview(60 ms throttle) → Commit → Exact cache 재계측, Cache 불완전 시
+  Auto Update(기본 ON)로 Full-resolution 자동 재해석(Latest Request Wins). Coverage/Validity 표시.
+- **Tessellation Quality** — Fast 0.2 / Standard 0.05 / Fine 0.01 mm + Advanced deflection. Part별
+  Visibility와 Optical Enable 독립.
+- **License** — `docs/THIRD-PARTY-LICENSES.md` (LGPL-2.1 WASM 교체 조건·고지, 대응 소스 UNVERIFIED).
+- 검증: 단위 200/200, 브라우저 UAT 23/23, 외부 요청 0건, `docs/FINAL-REPORT-WO-R2-POC-CORRECTION.md`.
+
+---
+
+## R1.0.0-rc.2 record
 
 **Release date**: 2026-12-03
 **Branch**: `fix/r1-rc2-qualification`

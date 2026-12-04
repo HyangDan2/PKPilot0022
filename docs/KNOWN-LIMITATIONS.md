@@ -1,3 +1,22 @@
+# Known Limitations — LUMINÉA R2.0.0-poc.2 (WO-R2-POC-CORRECTION)
+
+## R2.0.0-poc.2 추가
+
+1. **Fast Monte Carlo는 통계적 추정입니다.** 500 rays에서 KPI 변동이 남고, 결정론 대비 차이는
+   잔여 분기 바닥(0.1 %)에서 Escape 2.9 %, 0.02 %에서 1.1 %였습니다. Qualification은 10k 이상 권장.
+2. **Russian Roulette**는 100k 실행에서도 드물게만 발동합니다(생존 367 / 종료 5). 광량이 극히 낮은
+   꼬리 경로에서는 분산이 커질 수 있으며, 결정론 에너지 보존 허용오차를 강제하지 않습니다.
+3. **Guard는 Part당 1개의 광학 내측면**만 장면에 등록합니다. Guard를 STEP으로 교체해 Imported Body가
+   되면 6면 전체가 참여하므로 광학 결과가 소폭(≈2.6 % Escape) 이동합니다.
+4. **결정론 솔버의 branch floor(0.1 %)** 는 분기 폭발을 막기 위한 절단 정책이며, 절단 광량은
+   Residual로 기록됩니다(에너지 수지는 유지).
+5. **LGPL 대응 소스 제공·배포 적합성은 UNVERIFIED**입니다(`docs/THIRD-PARTY-LICENSES.md`). 법률 검토 미수행.
+6. **Tessellation Quality**는 렌더/광학 메시에 동일 Revision·Quality를 사용하지만, Fine(0.01 mm)은
+   삼각형 수·메모리가 크게 증가합니다(평면 형상은 차이가 작음).
+7. **UI FPS**는 소프트웨어 GL(SwiftShader) 60.6 FPS 측정치이며, 실제 GPU·대형 버퍼에서는 별도 확인 필요.
+
+---
+
 # Known Limitations — LUMINÉA R1.0.0-rc.2 + R2 CAD PoC (CP1~CP6)
 
 ## 물리·해석 범위
