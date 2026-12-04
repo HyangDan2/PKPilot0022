@@ -5,8 +5,8 @@
 - Base branch: `fix/r2-poc-geometry-performance` · Base commit: `de69745a431b06ecd97b451a67b02f27812ac5bf` (PR #3)
 - Target branch: `feat/r21-extraction-optics`
 - CP1~CP4 commit: `758df6279bd3042e717736183e1a97d77c81bf84`
-- CP5~CP7 commit: _아래 §0 참조 (이 보고서를 포함한 커밋)_
-- PR: _base `fix/r2-poc-geometry-performance` 대상 (CP7 제출 시 기록)_
+- CP5~CP7 commit: `e09447d309a7f04ebe425f61d93e1fc4b6d21548` (이 보고서 포함)
+- PR: **#4** — https://github.com/HyangDan2/PKPilot0022/pull/4 (base `fix/r2-poc-geometry-performance`)
 - 작성: 2026-12-04 · 개발자 겸 QA 수행자: Pickle
 
 ---
@@ -44,8 +44,8 @@
 | Release | R2.1.0-poc.1 |
 | Base Commit | `de69745a431b06ecd97b451a67b02f27812ac5bf` (PR #3) |
 | Branch | `feat/r21-extraction-optics` |
-| Commit SHA | CP1~CP4 `758df62`, CP5~CP7 `_이 보고서 커밋_` (PR 본문에 기재) |
-| PR URL | `_PR 생성 후 본문·보고에 기재_` |
+| Commit SHA | CP1~CP4 `758df6279bd3042e717736183e1a97d77c81bf84`, CP5~CP7 `e09447d309a7f04ebe425f61d93e1fc4b6d21548` |
+| PR URL | https://github.com/HyangDan2/PKPilot0022/pull/4 |
 | CP1~CP7 Status | CP1~CP4 완료 · **CP5 완료 · CP6 완료 · CP7 완료** |
 | WP-01~10 Status | §2 참조 (전 항목 완료, 범위 외 항목은 사유 명시) |
 | Extraction Physics | Effective 모델 · Lambertian/Directional/Mixed · 확률 1회 샘플링 · Absorptance 회계 |
