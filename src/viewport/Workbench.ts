@@ -7,12 +7,14 @@ import {
   Camera,
   CanvasTexture,
   Color,
+  DataTexture,
   DirectionalLight,
   DoubleSide,
   EdgesGeometry,
   Float32BufferAttribute,
   GridHelper,
   Group,
+  InstancedMesh,
   LineBasicMaterial,
   LineSegments,
   LinearFilter,
@@ -22,17 +24,21 @@ import {
   MeshBasicMaterial,
   MeshPhongMaterial,
   NormalBlending,
+  Object3D,
   OrthographicCamera,
   PerspectiveCamera,
   Plane,
   PlaneGeometry,
   Points,
   PointsMaterial,
+  Quaternion,
   Raycaster,
+  RGBAFormat,
   Scene as ThreeScene,
   SphereGeometry,
   Sprite,
   SpriteMaterial,
+  UnsignedByteType,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -45,6 +51,12 @@ import { isGuardKind, lgpPart } from '../engine/parts';
 import type { PartConfig } from '../engine/parts';
 import type { ImportedMeshData } from '../engine/cad/imported';
 import { snapDetectorX } from '../engine/remeasure';
+import {
+  extractionFrame,
+  patternPreviewRaster,
+  resolveExtraction,
+  toWorldPoint,
+} from '../engine/extraction';
 import type { Scene } from '../engine/geometry';
 import type { ProjectFile } from '../engine/project';
 import type { RayPath, TraceBuffer } from '../engine/types';
@@ -80,6 +92,13 @@ export interface ViewSettings {
   colorMode: RayColorMode;
   rayOpacity: number;
   displayRays: number;
+  /**
+   * R2.1 CP2 — LGP Bottom Surface pattern visualisation (WP-03 §3.3):
+   *   none    — no overlay
+   *   dots    — Dot Preview (instanced discs, never optical geometry)
+   *   heatmap — Probability Heatmap texture
+   */
+  patternVisualization: 'none' | 'dots' | 'heatmap';
   /** Increment to request a camera reset ("Fit"). */
   fitRequest?: number;
 }
@@ -175,6 +194,8 @@ export class Workbench {
   private geometryGroup = new Group();
   private detectorGroup = new Group();
   private rayGroup = new Group();
+  /** R2.1 CP2 — LGP bottom pattern overlay (render only, never optical). */
+  private patternGroup = new Group();
   private selectionGroup = new Group();
   private labelGroup = new Group();
   private gridGroup = new Group();
@@ -212,6 +233,7 @@ export class Workbench {
     colorMode: 'emission-angle',
     rayOpacity: 0.55,
     displayRays: 60,
+    patternVisualization: 'none',
     fitRequest: 0,
   };
   private appliedFit = 0;
@@ -284,6 +306,7 @@ export class Workbench {
       this.labelGroup,
       this.gridGroup,
       this.axisGroup,
+      this.patternGroup,
     );
     this.applyClipping();
 
@@ -394,7 +417,8 @@ export class Workbench {
       previous.showLgp !== settings.showLgp ||
       previous.showDetectors !== settings.showDetectors ||
       previous.showGuards !== settings.showGuards ||
-      previous.showLabels !== settings.showLabels
+      previous.showLabels !== settings.showLabels ||
+      previous.patternVisualization !== settings.patternVisualization
     ) {
       this.buildGeometry();
     }
@@ -614,6 +638,7 @@ export class Workbench {
     this.clearGroup(this.labelGroup);
     this.clearGroup(this.gridGroup);
     this.clearGroup(this.axisGroup);
+    this.clearGroup(this.patternGroup);
     const scene = buildScene(this.project);
     this.opticalScene = scene;
 
@@ -733,11 +758,117 @@ export class Workbench {
       this.geometryGroup.add(border);
     }
 
+    this.buildPattern(palette);
     this.buildGrid(scene, palette);
     this.buildAxes(scene, palette);
     this.buildLabels(scene, palette);
     this.applyVisibility();
     this.applyCamera();
+  }
+
+  /**
+   * R2.1 CP2 §3.3 — Pattern Visualization on the LGP Bottom Surface.
+   *
+   * `dots` draws an InstancedMesh of discs where P_ext > 0 and `heatmap` a
+   * probability texture. Neither is added to the optical intersection solver:
+   * the overlay lives in its own Group and carries no `userData.object`, so it
+   * can never be picked, intersected or exported.
+   */
+  private buildPattern(palette: Palette): void {
+    this.clearGroup(this.patternGroup);
+    if (!this.project) return;
+    const mode = this.settings.patternVisualization;
+    if (mode === 'none' || !this.settings.showLgp) return;
+    const resolved = resolveExtraction(this.project);
+    if (!resolved.active) return;
+    const frame = extractionFrame(this.project);
+    const zPlane = -frame.thickness / 2 - 0.012;
+    const quaternion = new Quaternion().setFromRotationMatrix(
+      new Matrix4().makeBasis(
+        new Vector3(frame.ax.x, frame.ax.y, frame.ax.z),
+        new Vector3(frame.ay.x, frame.ay.y, frame.ay.z),
+        new Vector3(frame.az.x, frame.az.y, frame.az.z),
+      ),
+    );
+    const nx = mode === 'heatmap' ? 96 : 72;
+    const ny = mode === 'heatmap' ? 48 : 36;
+    const raster = patternPreviewRaster(this.project, resolved.config, nx, ny);
+    if (mode === 'heatmap') {
+      const data = new Uint8Array(nx * ny * 4);
+      const color = new Color();
+      for (let j = 0; j < ny; j++) {
+        for (let i = 0; i < nx; i++) {
+          const p = raster.values[j * nx + i];
+          // Blue (0) → green → yellow → red (max): probability, not luminance.
+          color.setHSL(0.62 * (1 - Math.min(1, Math.max(0, p))), 0.85, 0.35 + 0.25 * p);
+          const o = (j * nx + i) * 4;
+          data[o] = Math.round(color.r * 255);
+          data[o + 1] = Math.round(color.g * 255);
+          data[o + 2] = Math.round(color.b * 255);
+          data[o + 3] = 235;
+        }
+      }
+      const texture = new DataTexture(data, nx, ny, RGBAFormat, UnsignedByteType);
+      texture.flipY = true;
+      texture.minFilter = LinearFilter;
+      texture.magFilter = LinearFilter;
+      texture.needsUpdate = true;
+      const geo = new PlaneGeometry(frame.length, frame.width);
+      const mat = new MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: 0.9,
+        side: DoubleSide,
+        depthWrite: false,
+      });
+      const mesh = new Mesh(geo, mat);
+      const centre = toWorldPoint(frame, { x: frame.length / 2, y: 0, z: zPlane });
+      mesh.position.set(centre.x, centre.y, centre.z);
+      mesh.quaternion.copy(quaternion);
+      mesh.renderOrder = 4;
+      this.patternGroup.add(mesh);
+      return;
+    }
+    // Dot preview
+    const dotCount = raster.values.reduce((n, p) => n + (p > 0.01 ? 1 : 0), 0);
+    if (dotCount === 0) return;
+    const dotGeo = new SphereGeometry(Math.max(0.08, frame.length / 320), 6, 4);
+    const dotMat = new MeshBasicMaterial({
+      color: palette.marker ?? 0x7c4dff,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    const instanced = new InstancedMesh(dotGeo, dotMat, Math.min(dotCount, 6000));
+    const dummy = new Object3D();
+    const tint = new Color();
+    let k = 0;
+    for (let j = 0; j < ny && k < instanced.count; j++) {
+      for (let i = 0; i < nx && k < instanced.count; i++) {
+        const p = raster.values[j * nx + i];
+        if (p <= 0.01) continue;
+        const local = {
+          x: ((i + 0.5) / nx) * frame.length,
+          y: -frame.width / 2 + ((j + 0.5) / ny) * frame.width,
+          z: zPlane,
+        };
+        const world = toWorldPoint(frame, local);
+        dummy.position.set(world.x, world.y, world.z);
+        dummy.quaternion.copy(quaternion);
+        const s = 0.6 + 0.9 * Math.min(1, p * 2);
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        instanced.setMatrixAt(k, dummy.matrix);
+        tint.setHSL(0.62 * (1 - Math.min(1, p)), 0.85, 0.55);
+        instanced.setColorAt(k, tint);
+        k++;
+      }
+    }
+    instanced.count = k;
+    instanced.instanceMatrix.needsUpdate = true;
+    if (instanced.instanceColor) instanced.instanceColor.needsUpdate = true;
+    instanced.renderOrder = 4;
+    this.patternGroup.add(instanced);
   }
 
   /**

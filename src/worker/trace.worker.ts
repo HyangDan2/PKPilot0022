@@ -121,6 +121,20 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     terminated: 0,
     residual: 0,
     accounted: 0,
+    topIncident: 0,
+    topReflected: 0,
+    topTransmitted: 0,
+    topReEntered: 0,
+    endFaceLeakage: 0,
+    patternHits: 0,
+    patternInteractions: 0,
+    patternScattered: 0,
+    patternAbsorbed: 0,
+    extractionActive: false,
+    rrKilled: 0,
+    rrKilledPower: 0,
+    rrSurvived: 0,
+    rrGainedPower: 0,
   };
   for (const p of parts) {
     acc.initial += p.energy.initial;
@@ -145,8 +159,35 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     acc.terminated += p.energy.terminated;
     acc.residual += p.energy.residual;
     acc.accounted += p.energy.accounted;
+    acc.topIncident += p.energy.output?.incident ?? 0;
+    acc.topReflected += p.energy.output?.fresnelReflected ?? 0;
+    acc.topTransmitted += p.energy.output?.transmitted ?? 0;
+    acc.topReEntered += p.energy.output?.reEntered ?? 0;
+    acc.endFaceLeakage += p.energy.endFaceLeakage ?? 0;
+    acc.patternHits += p.energy.extraction?.patternHits ?? 0;
+    acc.patternInteractions += p.energy.extraction?.patternInteractions ?? 0;
+    acc.patternScattered += p.energy.extraction?.scatteredPower ?? 0;
+    acc.patternAbsorbed += p.energy.extraction?.absorbedPower ?? 0;
+    acc.extractionActive = acc.extractionActive || (p.energy.extraction?.active ?? false);
+    acc.rrKilled += p.energy.estimator?.rrKilled ?? 0;
+    acc.rrKilledPower += p.energy.estimator?.killedPower ?? 0;
+    acc.rrSurvived += p.energy.estimator?.rrSurvived ?? 0;
+    acc.rrGainedPower += p.energy.estimator?.gainedPower ?? 0;
   }
   const balanceError = acc.initial - acc.accounted;
+  // R2.1 CP5 — the Monte Carlo weight ledger has to be merged with the buckets,
+  // otherwise a chunked run would report the chunk's estimator noise as a leak.
+  const conservationError = acc.initial + acc.rrGainedPower - acc.rrKilledPower - acc.accounted;
+  const estimator =
+    acc.rrKilled > 0 || acc.rrSurvived > 0
+      ? {
+          rrKilled: acc.rrKilled,
+          killedPower: acc.rrKilledPower,
+          rrSurvived: acc.rrSurvived,
+          gainedPower: acc.rrGainedPower,
+          netAdjustment: acc.rrGainedPower - acc.rrKilledPower,
+        }
+      : undefined;
   const {
     entranceIncident,
     entranceReflected,
@@ -158,6 +199,20 @@ function mergeEnergy(parts: Part[]): EnergyReport {
     guardReflected,
     opticalGuided,
     opticalResidual,
+    topIncident,
+    topReflected,
+    topTransmitted,
+    topReEntered,
+    endFaceLeakage,
+    patternHits,
+    patternInteractions,
+    patternScattered,
+    patternAbsorbed,
+    extractionActive,
+    rrKilled,
+    rrKilledPower,
+    rrSurvived,
+    rrGainedPower,
     ...rest
   } = acc;
   return {
@@ -179,8 +234,27 @@ function mergeEnergy(parts: Part[]): EnergyReport {
       reEntry: entranceReEntry,
     },
     guard: { incident: guardIncident, absorbed: guardAbsorbed, reflected: guardReflected },
+    output: {
+      incident: topIncident,
+      fresnelReflected: topReflected,
+      transmitted: topTransmitted,
+      reEntered: topReEntered,
+      netOutput: topTransmitted - topReEntered,
+      finalEscaped: rest.topLeakage,
+    },
+    extraction: {
+      active: extractionActive,
+      patternHits,
+      patternInteractions,
+      scatteredPower: patternScattered,
+      absorbedPower: patternAbsorbed,
+    },
+    endFaceLeakage,
     balanceError,
     relativeError: acc.initial > 0 ? balanceError / acc.initial : 0,
+    estimator,
+    conservationError,
+    conservationRelError: acc.initial > 0 ? conservationError / acc.initial : 0,
   };
 }
 

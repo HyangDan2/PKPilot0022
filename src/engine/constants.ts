@@ -61,6 +61,7 @@ export const INTERACTION_CODE: Record<string, number> = {
   absorption: 7,
   escape: 8,
   termination: 9,
+  'extraction-scatter': 10,
 };
 
 export const CLASSIFICATION_CODE: Record<string, number> = {

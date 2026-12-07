@@ -87,6 +87,10 @@ export function physicsConfig(project: ProjectFile): unknown {
       optics: p.opticalProperties,
     })),
     serration: project.serration,
+    // R2.1 CP1/CP2 — the Effective Extraction Pattern changes the traced paths,
+    // so it belongs to the result identity: editing the pattern (or its map)
+    // must mark the shown result stale.
+    extraction: project.extraction,
     // Ray setup changes (Trace workspace) are part of the run identity too.
     schema: project.schemaVersion,
   };

@@ -200,10 +200,17 @@ Fresnel 인터페이스에서 R·T 두 branch로 나눕니다. 임계 파워 미
 | `terminated` | Max bounce / guard로 종료된 잔여 광속 |
 | `residual` | Min-power Threshold로 버려진 광속 |
 | `accounted` | 모든 bucket의 합 |
-| `balanceError` | `initial − accounted` |
+| `balanceError` | `initial − accounted` (Fast MC에서는 Russian Roulette 가중치를 포함한 **원장** 차이) |
 | `relativeError` | `balanceError / initial` |
+| `estimator` | R2.1 CP5 — `{ rrKilled, killedPower, rrSurvived, gainedPower, netAdjustment }`. Russian Roulette가 바꾼 추정량 가중치 (물리 sink 아님, 발동 시에만 존재) |
+| `conservationError` | R2.1 CP5 — `initial + gainedPower − killedPower − accounted` (물리 보존 검사, ≈0) |
+| `conservationRelError` | `conservationError / initial` |
 
-회계 항등식: `initial = top + bottom + side + absorbed + terminated + residual`.
+회계 항등식(Deterministic): `initial = top + bottom + side + absorbed + terminated + residual`.
+
+Fast Monte Carlo 항등식(CP5): `initial + gainedPower − killedPower = top + bottom + side + absorbed + terminated + residual`.
+`balanceError`는 단일 실행의 표집 분산을 포함하므로 **Release 판정은 `conservationError`로** 합니다
+(WO §11.3 — 확률 Solver 단일 실행에 결정론적 오차 기준을 그대로 적용하지 않음).
 
 ---
 

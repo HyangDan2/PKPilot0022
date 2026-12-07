@@ -3752,3 +3752,66 @@ input[type='range']::-moz-range-thumb {
   opacity: 0.8;
   font-weight: 600;
 }
+
+/* R2.1 — Extraction Pattern drawer / Analysis mode tabs */
+.pattern-preview {
+  display: grid;
+  grid-template-columns: repeat(32, 1fr);
+  gap: 1px;
+  margin: 6px 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--surface-2, #f4f4f8);
+}
+.pattern-preview span {
+  display: block;
+  aspect-ratio: 1 / 1;
+  min-height: 3px;
+}
+.segments {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0;
+}
+.segment-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 4px;
+  align-items: center;
+}
+.custom-map {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 6px 0;
+}
+.mini-note.bad {
+  color: var(--danger, #c62828);
+}
+.analysis-mode-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 6px 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+.analysis-mode {
+  border: 1px solid transparent;
+  border-bottom: none;
+  background: transparent;
+  color: var(--text-mid);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+.analysis-mode.active {
+  color: var(--text);
+  background: var(--surface, #fff);
+  border-color: var(--line);
+}
+.surface-output .kpi-band {
+  padding-top: 8px;
+}

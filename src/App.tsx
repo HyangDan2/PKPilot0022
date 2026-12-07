@@ -1194,6 +1194,8 @@ export default function App() {
                 onClose={() => setObjectSelection(null)}
                 onSelect={setObjectSelection}
                 onMessage={setMessage}
+                view={view}
+                setView={setView}
                 cadFaces={selectedCadFaces}
                 exchangeNotes={stepReport}
                 stepBusy={cadBusy}

@@ -10,6 +10,13 @@ import { mulberry32, mixSeed } from './emission';
 import type { EmittedRay } from './emission';
 import { beerLambert, dielectricInteraction, sampleLambertian } from './optics';
 import { activeLed, activeReflector, activeShading } from './project';
+import {
+  evaluatePattern,
+  resolveExtraction,
+  sampleScatterDirection,
+  toLocalPoint,
+} from './extraction';
+import type { ExtractionConfig, ExtractionFrame } from './extraction';
 import type { ProjectFile } from './project';
 import { effectiveSerration, expandHorizontalDirection } from './serration';
 import type {
@@ -106,6 +113,8 @@ interface OpticalModel {
   guards: Map<number, { reflectance: number; diffuseRatio: number }>;
   /** CP3 — Effective Serration at the planar entrance. */
   serration: { active: boolean; expansion: number; preserveVertical: boolean };
+  /** R2.1 CP1 — Effective Extraction Pattern runtime (null when not active). */
+  extraction: ExtractionRuntime | null;
   /** CP5 — imported CAD Bodies as BVH intersection candidates. */
   imported: HybridBody[];
   /** CP2 §11 — 'impact' (default) or 'bounds' (diagnostic render extension). */
@@ -123,6 +132,15 @@ interface OpticalModel {
   minPowerFraction: number;
   maxBounces: number;
   maxSegmentsPerRay: number;
+}
+
+/** R2.1 CP1 — resolved extraction pattern used by the tracer. */
+export interface ExtractionRuntime {
+  config: ExtractionConfig;
+  frame: ExtractionFrame;
+  shadingLength: number;
+  /** True when the LGP is a STEP-imported body (bottom face auto-detected). */
+  imported: boolean;
 }
 
 interface BranchState {
@@ -502,8 +520,12 @@ function russianRoulette(
     profile.rrKilledPower += s.power;
     return true;
   }
+  const before = s.power;
   s.power /= p;
   profile.rrSurvived += 1;
+  // R2.1 CP5 — the weight this sample gained is booked so the run keeps an
+  // exact conservation identity; it is an estimator adjustment, not energy.
+  profile.rrGainedPower += s.power - before;
   return false;
 }
 
@@ -532,6 +554,18 @@ interface BranchEnergy {
   entranceReEntry: number;
   /** §4.5 — power leaving through the top face into the out-coupling side. */
   guidedPower: number;
+  /** R2.1 CP3 — Output Surface Accounting (top face events). */
+  topIncident: number;
+  topReflected: number;
+  topTransmitted: number;
+  topReEntered: number;
+  /** R2.1 CP3 — power that finally left the assembly through the LGP end face. */
+  endFaceLeakage: number;
+  /** R2.1 CP1 — Effective Extraction Pattern accounting. */
+  patternHits: number;
+  patternInteractions: number;
+  patternScattered: number;
+  patternAbsorbed: number;
 }
 
 function traceEmittedRay(
@@ -580,6 +614,15 @@ function traceEmittedRay(
     entranceFirstEntry: 0,
     entranceReEntry: 0,
     guidedPower: 0,
+    topIncident: 0,
+    topReflected: 0,
+    topTransmitted: 0,
+    topReEntered: 0,
+    endFaceLeakage: 0,
+    patternHits: 0,
+    patternInteractions: 0,
+    patternScattered: 0,
+    patternAbsorbed: 0,
   };
 
   const account = (o: BranchOutcome): void => {
@@ -591,6 +634,7 @@ function traceEmittedRay(
       if (o.exitSurfaceId === SURFACE_ID.LGP_TOP) branchEnergy.topLeakage += o.finalPower;
       else if (o.exitSurfaceId === SURFACE_ID.LGP_BOTTOM) branchEnergy.bottomLeakage += o.finalPower;
       else branchEnergy.sideLeakage += o.finalPower;
+      if (o.exitSurfaceId === SURFACE_ID.LGP_EXIT) branchEnergy.endFaceLeakage += o.finalPower;
       return;
     }
     branchEnergy.terminatedPower += o.finalPower;
@@ -692,7 +736,7 @@ function traceEmittedRay(
         const segStartPower = s.power;
         const segPathStart = s.pathLength;
         const alpha = s.medium === 'lgp' ? model.alphaBulk : s.medium === 'cad' ? s.cadAlpha : 0;
-        const incidentPower =
+        let incidentPower =
           s.medium !== 'air' && model.bulkAbsorption
             ? beerLambert(s.power, alpha, ihit.t)
             : s.power;
@@ -752,6 +796,82 @@ function traceEmittedRay(
             );
             branchOutcome = finish(s, 'absorbed', body.surfaceId, 0);
             break;
+          }
+          // R2.1 CP1/WP-04 — Effective Extraction on a STEP-imported waveguide.
+          // The bottom face is auto-detected from its downward normal (or the
+          // user-assigned face) and the pattern is evaluated in LGP-local
+          // coordinates. The interaction is sampled exactly like the analytical
+          // face, so a STEP round-trip cannot change the extraction statistics.
+          if (
+            model.extraction &&
+            body.waveguide &&
+            !entering &&
+            s.cadBodyId === body.partId &&
+            nOut.z < -0.5
+          ) {
+            const runtime = model.extraction;
+            const local = toLocalPoint(runtime.frame, ihit.point);
+            const probability = evaluatePattern(runtime.config, local.x, local.y, {
+              length: runtime.frame.length,
+              width: runtime.frame.width,
+              shadingLength: runtime.shadingLength,
+            });
+            if (probability > 0) {
+              branchEnergy.patternHits += 1;
+              if (rng() < probability) {
+                const absorbedNow = incidentPower * runtime.config.absorptance;
+                const scatterPower = incidentPower - absorbedNow;
+                absorbedPower += absorbedNow;
+                branchEnergy.patternAbsorbed += absorbedNow;
+                branchEnergy.patternInteractions += 1;
+                branchEnergy.patternScattered += scatterPower;
+                const dir = sampleScatterDirection(
+                  {
+                    model: runtime.config.scattering,
+                    inwardNormal: { x: -nOut.x, y: -nOut.y, z: -nOut.z },
+                    incident: vec3(s.dx, s.dy, s.dz),
+                    directionalAngleDeg: runtime.config.directionalAngleDeg,
+                    directionalAzimuthDeg: runtime.config.directionalAzimuthDeg,
+                    mixedDiffuseRatio: runtime.config.mixedDiffuseRatio,
+                  },
+                  rng(),
+                  rng(),
+                );
+                pushImported('extraction-scatter', 'internal-reflection', s.medium);
+                pushDetail(
+                  detail, vec3(s.px, s.py, s.pz), ihit.point, ihit.t, surfaceRef, s.medium,
+                  segStartPower, incidentPower, scatterPower, 0, absorbedNow, incidentAngleDeg,
+                  null, null, body.refractiveIndex, body.refractiveIndex, null,
+                  'extraction-scatter', s.branch,
+                );
+                recorder?.segment(
+                  s.px, s.py, s.pz, ihit.point.x, ihit.point.y, ihit.point.z,
+                  segStartPower, ihit.t, true,
+                );
+                measure?.push(
+                  s.px, s.py, s.pz, ihit.point.x, ihit.point.y, ihit.point.z,
+                  segStartPower, s.medium, body.surfaceId, 0, rayIndex,
+                );
+                s.bounce += 1;
+                s.px = ihit.point.x + dir.x * model.eps;
+                s.py = ihit.point.y + dir.y * model.eps;
+                s.pz = ihit.point.z + dir.z * model.eps;
+                s.dx = dir.x;
+                s.dy = dir.y;
+                s.dz = dir.z;
+                s.power = scatterPower;
+                s.lastSurfaceId = body.surfaceId;
+                s.seed = mixSeed(mixSeed(s.seed, s.bounce, 0xe7a1), 1, 0xe7a1);
+                rng = mulberry32(s.seed);
+                if (scatterPower <= minPower) {
+                  if (scatterPower > 0) residualPower += scatterPower;
+                  s.power = 0;
+                  branchOutcome = finish(s, 'power-threshold', body.surfaceId, 0);
+                  break;
+                }
+                continue;
+              }
+            }
           }
           const n1 = entering
             ? s.medium === 'lgp'
@@ -1047,7 +1167,7 @@ function traceEmittedRay(
       const cosOut = s.dx * surf.normal.x + s.dy * surf.normal.y + s.dz * surf.normal.z;
       const incidentAngleDeg = (Math.acos(Math.min(1, Math.abs(cosOut))) * 180) / Math.PI;
       const mediumAlpha = s.medium === 'lgp' ? model.alphaBulk : s.medium === 'cad' ? s.cadAlpha : 0;
-      const incidentPower =
+      let incidentPower =
         s.medium !== 'air' && model.bulkAbsorption
           ? beerLambert(s.power, mediumAlpha, hitT)
           : s.power;
@@ -1055,6 +1175,82 @@ function traceEmittedRay(
       const segStartPower = s.power;
       const segPathStart = s.pathLength;
       s.pathLength += hitT;
+
+      // ---- R2.1 CP1 — Effective Extraction Pattern (WP-01 §1.3–§1.5) ---------
+      // The pattern is an optical property of the LGP Bottom Surface, evaluated at
+      // the impact position in LGP-local coordinates. A pattern interaction
+      // replaces the regular surface interaction for the share it takes: the
+      // scattered share continues INSIDE the LGP along a re-distributed direction
+      // and is then traced by the normal Snell/Fresnel/TIR/Reflector logic.
+      //
+      //   Incident = Scattered + Absorbed            (no power is created)
+      //
+      // Fast Monte Carlo and the deterministic solver sample the pattern
+      // interaction ONCE with P_ext and keep the ray's power (probability is
+      // never also applied as a weight). The deterministic solver differs only
+      // in that it follows every Fresnel branch instead of sampling the
+      // interface, so both solvers estimate the same scattering lobe.
+      if (model.extraction && s.medium === 'lgp' && surf.id === SURFACE_ID.LGP_BOTTOM) {
+        const runtime = model.extraction;
+        const local = toLocalPoint(runtime.frame, vec3(hx, hy, hz));
+        const probability = evaluatePattern(runtime.config, local.x, local.y, {
+          length: runtime.frame.length,
+          width: runtime.frame.width,
+          shadingLength: runtime.shadingLength,
+        });
+        if (probability > 0) {
+          branchEnergy.patternHits += 1;
+          const inward = { x: -surf.normal.x, y: -surf.normal.y, z: -surf.normal.z };
+          const scatterOpts = {
+            model: runtime.config.scattering,
+            inwardNormal: inward,
+            incident: vec3(s.dx, s.dy, s.dz),
+            directionalAngleDeg: runtime.config.directionalAngleDeg,
+            directionalAzimuthDeg: runtime.config.directionalAzimuthDeg,
+            mixedDiffuseRatio: runtime.config.mixedDiffuseRatio,
+          };
+          if (rng() < probability) {
+              const absorbedNow = incidentPower * runtime.config.absorptance;
+              const scatterPower = incidentPower - absorbedNow;
+              absorbedPower += absorbedNow;
+              branchEnergy.patternAbsorbed += absorbedNow;
+              branchEnergy.patternInteractions += 1;
+              branchEnergy.patternScattered += scatterPower;
+              const dir = sampleScatterDirection(scatterOpts, rng(), rng());
+              builder.push(
+                s.px, s.py, s.pz, hx, hy, hz,
+                rayIndex, surf.id, segStartPower, segPathStart,
+                emissionAngleDeg, ray.sourceId, 'extraction-scatter', 'internal-reflection', s.medium,
+              );
+              pushDetail(
+                detail, vec3(s.px, s.py, s.pz), vec3(hx, hy, hz), hitT, surf, s.medium,
+                segStartPower, incidentPower, scatterPower, 0, absorbedNow, incidentAngleDeg,
+                null, null, model.nLgp, model.nLgp, null, 'extraction-scatter', s.branch,
+              );
+              recorder?.segment(s.px, s.py, s.pz, hx, hy, hz, segStartPower, hitT, true);
+              measure?.push(s.px, s.py, s.pz, hx, hy, hz, segStartPower, s.medium, surf.id, 0, rayIndex);
+              segmentCount++;
+              s.bounce += 1;
+              s.px = hx + dir.x * model.eps;
+              s.py = hy + dir.y * model.eps;
+              s.pz = hz + dir.z * model.eps;
+              s.dx = dir.x;
+              s.dy = dir.y;
+              s.dz = dir.z;
+              s.power = scatterPower;
+              s.lastSurfaceId = surf.id;
+              s.seed = mixSeed(mixSeed(s.seed, s.bounce, 0xe7a1), 1, 0xe7a1);
+              rng = mulberry32(s.seed);
+              if (scatterPower <= minPower) {
+                if (scatterPower > 0) residualPower += scatterPower;
+                branchOutcome = finish(s, 'power-threshold', surf.id, 0);
+                break;
+              }
+              continue;
+            }
+            // No interaction at this hit: the regular surface physics applies.
+        }
+      }
 
       // ---- Physical shading boundary (PHY-FIX-06) ---------------------------
       //   absorbing  : T = 0, A = absorptance, R = 1 − A  (specular back into LGP)
@@ -1393,6 +1589,33 @@ function traceEmittedRay(
         fastTransmit = transmittedDir !== null && total > 0 && rng() < transmittedPower / total;
       }
 
+      // R2.1 CP3 — Output Surface Accounting (WP-05 §5.2). Every top-face event is
+      // booked into exactly one direction of the six-term ledger:
+      //   inside → out : incident += I, reflected += R, transmitted += T
+      //   outside → in : reEntered += T (a re-entry is never output)
+      // TIR (T = 0) therefore lands in `fresnelReflected`, never in `transmitted`.
+      if (surf.id === SURFACE_ID.LGP_TOP) {
+        if (inside) {
+          branchEnergy.topIncident += incidentPower;
+          branchEnergy.topReflected += fastInterface
+            ? fastTransmit
+              ? 0
+              : incidentPower
+            : reflectedPower;
+          branchEnergy.topTransmitted += fastInterface
+            ? fastTransmit
+              ? incidentPower
+              : 0
+            : transmittedPower;
+        } else if (enterLgp) {
+          branchEnergy.topReEntered += fastInterface
+            ? fastTransmit
+              ? incidentPower
+              : 0
+            : transmittedPower;
+        }
+      }
+
       let interaction: InteractionType;
       if (inter.tir) interaction = 'tir';
       else if (inside) interaction = 'refraction-out';
@@ -1636,6 +1859,16 @@ function buildOpticalModel(
         preserveVertical: project.serration?.preserveVertical !== false,
       };
     })(),
+    extraction: (() => {
+      const resolved = resolveExtraction(project);
+      if (!resolved.active) return null;
+      return {
+        config: resolved.config,
+        frame: resolved.frame,
+        shadingLength: activeShading(project).length,
+        imported: resolved.imported,
+      };
+    })(),
     imported: scene.imported,
     escapeRender: options.escapeRenderMode ?? 'impact',
     branchFloorShare: options.branchFloorShare ?? 0.001,
@@ -1680,6 +1913,7 @@ export function traceRays(
     rrKilled: 0,
     rrSurvived: 0,
     rrKilledPower: 0,
+    rrGainedPower: 0,
   };
   const seed = options.seed ?? project.simulation.randomSeed;
   const builder = new TraceBufferBuilder(Math.max(4096, rays.length * 6));
@@ -1712,6 +1946,15 @@ export function traceRays(
   let entranceFirstEntry = 0;
   let entranceReEntry = 0;
   let guidedPower = 0;
+  let topIncident = 0;
+  let topReflected = 0;
+  let topTransmitted = 0;
+  let topReEntered = 0;
+  let endFaceLeakage = 0;
+  let patternHits = 0;
+  let patternInteractions = 0;
+  let patternScattered = 0;
+  let patternAbsorbed = 0;
   const recorder = new DetectorRecorder(project);
   const measure = new MeasureCacheBuilder();
   const measureStride = Math.max(
@@ -1783,6 +2026,15 @@ export function traceRays(
     entranceFirstEntry += branchEnergy.entranceFirstEntry;
     entranceReEntry += branchEnergy.entranceReEntry;
     guidedPower += branchEnergy.guidedPower;
+    topIncident += branchEnergy.topIncident;
+    topReflected += branchEnergy.topReflected;
+    topTransmitted += branchEnergy.topTransmitted;
+    topReEntered += branchEnergy.topReEntered;
+    endFaceLeakage += branchEnergy.endFaceLeakage;
+    patternHits += branchEnergy.patternHits;
+    patternInteractions += branchEnergy.patternInteractions;
+    patternScattered += branchEnergy.patternScattered;
+    patternAbsorbed += branchEnergy.patternAbsorbed;
     sideLeakage += branchEnergy.sideLeakage;
     absorbedTerminal += branchEnergy.absorbedTerminal;
     terminatedPower += branchEnergy.terminatedPower;
@@ -1825,6 +2077,21 @@ export function traceRays(
     absorbedPower +
     residualPower;
   const balanceError = initial - accounted;
+  // R2.1 CP5 — Russian Roulette reweights samples instead of moving power, so a
+  // single Fast run can differ from the emitted power by that weight change.
+  // Booking it makes the physical check exact:
+  //   initial + gained − killed − accounted = 0  (up to float rounding)
+  const estimator =
+    profile.rrKilled > 0 || profile.rrSurvived > 0
+      ? {
+          rrKilled: profile.rrKilled,
+          killedPower: profile.rrKilledPower,
+          rrSurvived: profile.rrSurvived,
+          gainedPower: profile.rrGainedPower,
+          netAdjustment: profile.rrGainedPower - profile.rrKilledPower,
+        }
+      : undefined;
+  const conservationError = initial + profile.rrGainedPower - profile.rrKilledPower - accounted;
   const energy: EnergyReport = {
     initial,
     entrance: {
@@ -1839,6 +2106,22 @@ export function traceRays(
     coupledReflectorPower,
     reflectorPower,
     guard: { incident: guardIncident, absorbed: guardAbsorbed, reflected: guardReflected },
+    output: {
+      incident: topIncident,
+      fresnelReflected: topReflected,
+      transmitted: topTransmitted,
+      reEntered: topReEntered,
+      netOutput: topTransmitted - topReEntered,
+      finalEscaped: topLeakage,
+    },
+    extraction: {
+      active: model.extraction != null,
+      patternHits,
+      patternInteractions,
+      scatteredPower: patternScattered,
+      absorbedPower: patternAbsorbed,
+    },
+    endFaceLeakage,
     optical: {
       guardIncident,
       guardReflected,
@@ -1857,6 +2140,9 @@ export function traceRays(
     accounted,
     balanceError,
     relativeError: initial > 0 ? balanceError / initial : 0,
+    estimator,
+    conservationError,
+    conservationRelError: initial > 0 ? conservationError / initial : 0,
   };
   const elapsedMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - t0;
   const summary: RayCountSummary = {

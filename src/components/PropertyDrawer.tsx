@@ -16,6 +16,15 @@ import {
 } from '../engine/parts';
 import type { OpticalRole, PartConfig } from '../engine/parts';
 import { effectiveSerration } from '../engine/serration';
+import {
+  EXTRACTION_PRESETS,
+  applyExtractionPreset,
+  parseExtractionMapCsv,
+  patternPreviewRaster,
+  validateExtraction,
+} from '../engine/extraction';
+import type { ExtractionPatternType, ExtractionScatteringModel } from '../engine/extraction';
+import type { ViewSettings } from '../state/types';
 import { RAY_CLASSIFICATION_LABEL, RAY_CLASSIFICATIONS } from '../engine/types';
 import type { RayClassification } from '../engine/types';
 import type { ObjectSelection } from '../state/types';
@@ -37,6 +46,9 @@ interface PropertyDrawerProps {
   onStepImport?: (file: File, mode: 'new-part' | 'replace', partId?: string) => void;
   onStepExport?: (partIds: string[] | null, mode: 'selected' | 'assembly') => void;
   exchangeNotes?: string[];
+  /** R2.1 CP2 — viewport pattern visualisation mode. */
+  view?: ViewSettings;
+  setView?: (patch: Partial<ViewSettings>) => void;
 }
 
 const RAY_PRESETS = [
@@ -64,6 +76,7 @@ const TITLES: Record<string, string> = {
   detector: 'Detector',
   part: 'CAD Part',
   serration: 'Effective Serration',
+  extraction: 'LGP · Bottom Surface · Extraction Pattern',
   solver: 'Solver',
   analysis: 'Analysis · ROI & Sampling',
 };
@@ -84,6 +97,8 @@ export function PropertyDrawer({
   onStepImport,
   onStepExport,
   exchangeNotes = [],
+  view,
+  setView,
 }: PropertyDrawerProps) {
   const led = activeLed(project);
   const reflector = activeReflector(project);
@@ -94,6 +109,7 @@ export function PropertyDrawer({
       ? project.detectors.find((d) => d.id === selection.detectorId) ?? null
       : null;
   const csvRef = useRef<HTMLInputElement>(null);
+  const mapRef = useRef<HTMLInputElement>(null);
   const dist = led.distribution;
   const summary = summarizeDistribution(dist);
 
@@ -1328,6 +1344,371 @@ export function PropertyDrawer({
             </div>
           </Section>
         );
+      case 'extraction': {
+        const cfg = project.extraction;
+        const validation = validateExtraction(cfg, project);
+        const preview = patternPreviewRaster(project, cfg, 32, 8);
+        const lgpLength = project.geometry.lgp.length;
+        const setCfg = (fn: (c: typeof cfg) => void) => update((p) => fn(p.extraction));
+        return (
+          <>
+            <Section title="Extraction Pattern">
+              <Toggle
+                label="Extraction ON/OFF"
+                checked={cfg.enabled && cfg.mode !== 'none'}
+                onChange={(v) =>
+                  setCfg((c) => {
+                    c.enabled = v;
+                    c.mode = v ? 'effective' : 'none';
+                    // Switching Extraction ON with no pattern yet picks the demo
+                    // gradient instead of silently staying inert.
+                    if (v && c.patternType === 'none') c.patternType = 'linear';
+                  })
+                }
+                testId="extraction-toggle"
+              />
+              <SelectField
+                label="Pattern type"
+                hint="None / Uniform / Linear / Nonlinear (γ) / Segmented / Custom Map."
+                value={cfg.patternType}
+                onChange={(v) => setCfg((c) => void (c.patternType = v as ExtractionPatternType))}
+                options={[
+                  { value: 'none', label: 'None' },
+                  { value: 'uniform', label: 'Uniform' },
+                  { value: 'linear', label: 'Linear Gradient' },
+                  { value: 'nonlinear', label: 'Nonlinear Gradient (γ)' },
+                  { value: 'segmented', label: 'Segmented' },
+                  { value: 'custom', label: 'Custom Map (CSV)' },
+                ]}
+                testId="extraction-type"
+              />
+              {(cfg.patternType === 'linear' || cfg.patternType === 'nonlinear') && (
+                <div className="field-grid">
+                  <Field label="Start probability" unit="%">
+                    <NumberInput
+                      value={cfg.startProbability * 100}
+                      min={0}
+                      max={100}
+                      digits={1}
+                      onChange={(v) => setCfg((c) => void (c.startProbability = v / 100))}
+                      testId="extraction-start"
+                    />
+                  </Field>
+                  <Field label="End probability" unit="%">
+                    <NumberInput
+                      value={cfg.endProbability * 100}
+                      min={0}
+                      max={100}
+                      digits={1}
+                      onChange={(v) => setCfg((c) => void (c.endProbability = v / 100))}
+                      testId="extraction-end"
+                    />
+                  </Field>
+                </div>
+              )}
+              {cfg.patternType === 'uniform' && (
+                <Field label="Extraction probability" unit="%">
+                  <NumberInput
+                    value={cfg.uniformProbability * 100}
+                    min={0}
+                    max={100}
+                    digits={1}
+                    onChange={(v) => setCfg((c) => void (c.uniformProbability = v / 100))}
+                    testId="extraction-uniform"
+                  />
+                </Field>
+              )}
+              <div className="field-grid">
+                <Field label="Pattern Start X" unit="mm" hint="Shading Length 자동 연동.">
+                  <NumberInput
+                    value={cfg.autoStart ? project.shading.length : cfg.startX}
+                    min={0}
+                    max={lgpLength}
+                    digits={2}
+                    onChange={(v) => setCfg((c) => { c.autoStart = false; c.startX = v; })}
+                  />
+                </Field>
+                <Field label="Pattern End X" unit="mm">
+                  <NumberInput
+                    value={cfg.endX}
+                    min={0.1}
+                    max={lgpLength}
+                    digits={2}
+                    onChange={(v) => setCfg((c) => void (c.endX = v))}
+                  />
+                </Field>
+              </div>
+              <Toggle
+                label="Pattern Start follows Shading Length"
+                checked={cfg.autoStart}
+                onChange={(v) => setCfg((c) => void (c.autoStart = v))}
+              />
+              <div className="pattern-preview" data-testid="pattern-preview" title="P_ext 미리보기 (진할수록 추출 확률 높음, 최대값 기준 정규화 표시)">
+                {Array.from(preview.values).map((p, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      background: `rgba(124, 77, 255, ${(
+                        0.05 +
+                        0.9 * (preview.max > 0 ? p / preview.max : 0)
+                      ).toFixed(3)})`,
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="mini-note">
+                P_ext {preview.min.toFixed(2)}…{preview.max.toFixed(2)} · 평균 {(preview.mean * 100).toFixed(1)} % · LGP Local Coordinate (X 입광 방향)
+              </div>
+            </Section>
+
+            <Section title="Presets" defaultOpen>
+              <div className="preset-row">
+                {EXTRACTION_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className="preset"
+                    title={preset.description}
+                    onClick={() =>
+                      update((p) => {
+                        const notes = applyExtractionPreset(p, preset.id);
+                        onMessage(notes[0] ?? preset.name);
+                      })
+                    }
+                    data-testid={`extraction-preset-${preset.id}`}
+                  >
+                    {preset.name}
+                  </button>
+                ))}
+              </div>
+              <div className="mini-note">
+                모든 Preset은 동일 LED 입력 Power·Ray Count·Seed를 유지합니다 (WP-08).
+              </div>
+            </Section>
+
+            <Section title="Pattern Visualization" defaultOpen>
+              <Segmented
+                value={view?.patternVisualization ?? 'none'}
+                ariaLabel="Pattern visualisation"
+                options={[
+                  { value: 'none' as const, label: 'None' },
+                  { value: 'dots' as const, label: 'Dot Preview' },
+                  { value: 'heatmap' as const, label: 'Heatmap' },
+                ]}
+                onChange={(v) => setView?.({ patternVisualization: v })}
+              />
+              <div className="mini-note">
+                시각화 전용입니다. Dot Mesh는 광학 Intersection Solver에 포함되지 않습니다.
+              </div>
+            </Section>
+
+            <Section title="Advanced" defaultOpen={false}>
+              <SelectField
+                label="Pattern Mode"
+                hint="Physical CAD Surface에는 Effective Extraction을 중복 적용하지 않습니다."
+                value={cfg.mode}
+                onChange={(v) => setCfg((c) => void (c.mode = v as typeof c.mode))}
+                options={[
+                  { value: 'none', label: 'None' },
+                  { value: 'effective', label: 'Effective Extraction' },
+                  { value: 'physical-cad', label: 'Physical CAD' },
+                ]}
+              />
+              <Field label="Gradient exponent γ" hint="γ = 1 Linear · γ > 1 후단 집중 · 0 < γ < 1 전단 집중">
+                <NumberInput
+                  value={cfg.gamma}
+                  min={0.05}
+                  max={10}
+                  digits={2}
+                  onChange={(v) => setCfg((c) => void (c.gamma = v))}
+                />
+              </Field>
+              <SelectField
+                label="Scattering model"
+                value={cfg.scattering}
+                onChange={(v) => setCfg((c) => void (c.scattering = v as ExtractionScatteringModel))}
+                options={[
+                  { value: 'lambertian', label: 'Lambertian (default)' },
+                  { value: 'directional', label: 'Directional' },
+                  { value: 'mixed', label: 'Mixed' },
+                ]}
+              />
+              <div className="field-grid">
+                <Field label="Directional angle" unit="deg">
+                  <NumberInput
+                    value={cfg.directionalAngleDeg}
+                    min={0}
+                    max={89}
+                    digits={1}
+                    onChange={(v) => setCfg((c) => void (c.directionalAngleDeg = v))}
+                  />
+                </Field>
+                <Field label="Directional azimuth" unit="deg">
+                  <NumberInput
+                    value={cfg.directionalAzimuthDeg}
+                    min={-180}
+                    max={180}
+                    digits={1}
+                    onChange={(v) => setCfg((c) => void (c.directionalAzimuthDeg = v))}
+                  />
+                </Field>
+              </div>
+              <Field label="Mixed diffuse ratio">
+                <NumberInput
+                  value={cfg.mixedDiffuseRatio}
+                  min={0}
+                  max={1}
+                  digits={2}
+                  onChange={(v) => setCfg((c) => void (c.mixedDiffuseRatio = v))}
+                />
+              </Field>
+              <Field label="Pattern absorptance" unit="%" hint="기본 0 % — Pattern은 광량을 생성하지 않습니다.">
+                <NumberInput
+                  value={cfg.absorptance * 100}
+                  min={0}
+                  max={100}
+                  digits={1}
+                  onChange={(v) => setCfg((c) => void (c.absorptance = v / 100))}
+                />
+              </Field>
+              <Toggle
+                label="Exclude LED shading area (X < Shading Length ⇒ P = 0)"
+                checked={cfg.excludeShading}
+                onChange={(v) => setCfg((c) => void (c.excludeShading = v))}
+              />
+
+              {cfg.patternType === 'segmented' && (
+                <div className="segments" data-testid="extraction-segments">
+                  {cfg.segments.map((seg, index) => (
+                    <div className="segment-row" key={seg.id}>
+                      <NumberInput
+                        value={seg.x0}
+                        min={0}
+                        max={lgpLength}
+                        digits={2}
+                        onChange={(v) => setCfg((c) => void (c.segments[index].x0 = v))}
+                      />
+                      <NumberInput
+                        value={seg.x1}
+                        min={0}
+                        max={lgpLength}
+                        digits={2}
+                        onChange={(v) => setCfg((c) => void (c.segments[index].x1 = v))}
+                      />
+                      <NumberInput
+                        value={seg.probability * 100}
+                        min={0}
+                        max={100}
+                        digits={1}
+                        onChange={(v) => setCfg((c) => void (c.segments[index].probability = v / 100))}
+                      />
+                      <button
+                        type="button"
+                        className="ghost-btn tiny"
+                        title="구간 삭제"
+                        onClick={() => setCfg((c) => void (c.segments = c.segments.filter((s) => s.id !== seg.id)))}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="ghost-btn tiny"
+                    data-testid="extraction-add-segment"
+                    onClick={() =>
+                      setCfg((c) => {
+                        const last = c.segments[c.segments.length - 1];
+                        const x0 = last ? last.x1 : project.shading.length;
+                        c.segments = [
+                          ...c.segments,
+                          {
+                            id: `seg-${Date.now().toString(36)}`,
+                            x0,
+                            x1: Math.min(lgpLength, x0 + 5),
+                            probability: 0.1,
+                          },
+                        ];
+                      })
+                    }
+                  >
+                    + 구간 추가
+                  </button>
+                  <div className="mini-note">X0 · X1 (mm) · P (%) — 중복 구간과 잘못된 범위는 저장 전에 검증됩니다.</div>
+                </div>
+              )}
+
+              {cfg.patternType === 'custom' && (
+                <div className="custom-map" data-testid="extraction-map">
+                  <button
+                    type="button"
+                    className="btn tiny"
+                    onClick={() => mapRef.current?.click()}
+                  >
+                    CSV 2D Map 불러오기
+                  </button>
+                  <input
+                    ref={mapRef}
+                    type="file"
+                    accept=".csv,text/csv"
+                    style={{ display: 'none' }}
+                    onChange={async (event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = '';
+                      if (!file) return;
+                      const text = await file.text();
+                      const result = parseExtractionMapCsv(text, {
+                        name: file.name,
+                        xMin: 0,
+                        xMax: project.geometry.lgp.length,
+                        yMin: -project.geometry.lgp.width / 2,
+                        yMax: project.geometry.lgp.width / 2,
+                        normalize: true,
+                      });
+                      if (!result.map) {
+                        onMessage(result.errors[0] ?? 'CSV Map을 읽지 못했습니다.');
+                        return;
+                      }
+                      setCfg((c) => void (c.map = result.map));
+                      onMessage(
+                        `${file.name} · ${result.map.columns} × ${result.map.rows} · raw max ${result.map.rawMax.toFixed(3)}${
+                          result.map.normalized ? ' (normalized)' : ''
+                        }`,
+                      );
+                    }}
+                  />
+                  {cfg.map ? (
+                    <div className="mini-note">
+                      {cfg.map.name} · {cfg.map.columns} × {cfg.map.rows} · X {cfg.map.xMin}…{cfg.map.xMax} mm ·
+                      Y {cfg.map.yMin}…{cfg.map.yMax} mm · 단위: 0 = 추출 없음, 1 = 모든 Hit에서 추출
+                    </div>
+                  ) : (
+                    <div className="mini-note">CSV 격자 (값 0…1)를 불러오면 Bilinear Interpolation으로 적용됩니다.</div>
+                  )}
+                </div>
+              )}
+
+              {validation.errors.length > 0 && (
+                <div className="mini-note bad">
+                  {validation.errors.map((e) => (
+                    <div key={e}>⚠ {e}</div>
+                  ))}
+                </div>
+              )}
+              {validation.warnings.length > 0 && (
+                <div className="mini-note">
+                  {validation.warnings.map((w) => (
+                    <div key={w}>· {w}</div>
+                  ))}
+                </div>
+              )}
+              <div className="mini-note">
+                Extraction Pattern은 CAD Geometry를 변경하지 않습니다. STEP Export에는 기본 LGP 형상만 포함되고 Probability Map은 프로젝트 JSON / .luminea.zip에 저장됩니다.
+              </div>
+            </Section>
+          </>
+        );
+      }
       case 'solver':
       default:
         return (

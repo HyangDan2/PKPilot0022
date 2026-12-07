@@ -27,6 +27,7 @@ export type ObjectSelectionKind =
   | 'detector'
   | 'part'
   | 'serration'
+  | 'extraction'
   | 'solver'
   | 'analysis';
 
@@ -86,6 +87,7 @@ export const DEFAULT_VIEW: ViewSettings = {
   colorMode: 'emission-angle',
   rayOpacity: 0.55,
   displayRays: 60,
+  patternVisualization: 'none',
   fitRequest: 0,
 };
 

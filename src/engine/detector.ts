@@ -132,6 +132,9 @@ export interface EntranceAccounting {
 
 const AXIS_INDEX = { x: 0, y: 1, z: 2 } as const;
 
+/** R2.1 CP3 — default air gap of the Output XY detector above the LGP top face. */
+export const OUTPUT_DETECTOR_AIR_GAP_MM = 0.1;
+
 const clampInt = (value: number, lo: number, hi: number): number =>
   Math.max(lo, Math.min(hi, Math.round(value)));
 
@@ -189,6 +192,23 @@ export function resolveDetector(project: ProjectFile, config: DetectorConfig): R
       vAxis = AXIS_INDEX.y;
       if (config.autoPosition) {
         position = T / 2;
+        uSpan = L;
+        vSpan = W;
+      }
+      uMin = config.autoPosition ? 0 : L / 2 - uSpan / 2;
+      uMax = config.autoPosition ? L : L / 2 + uSpan / 2;
+      vMin = -vSpan / 2;
+      vMax = vSpan / 2;
+      break;
+    case 'output-xy':
+      // R2.1 CP3 — Output XY detector: a virtual plane in the air directly
+      // above the LGP top face. `autoPosition` parks it at the default air gap
+      // (0.1 mm above the top face); a manual position is the Z the user drags.
+      axis = AXIS_INDEX.z;
+      uAxis = AXIS_INDEX.x;
+      vAxis = AXIS_INDEX.y;
+      if (config.autoPosition) {
+        position = T / 2 + OUTPUT_DETECTOR_AIR_GAP_MM;
         uSpan = L;
         vSpan = W;
       }
