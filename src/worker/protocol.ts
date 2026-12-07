@@ -2,6 +2,7 @@ import type { EmittedRay, FanOptions } from '../engine/emission';
 import type { ProjectFile } from '../engine/project';
 import type { SweepConfig, SweepResult } from '../engine/sweep';
 import type { RayPath, TraceResult } from '../engine/types';
+import type { ImportedMeshData } from '../engine/cad/imported';
 
 /// <reference lib="webworker" />
 /**
@@ -22,6 +23,8 @@ export interface DistributionJobRequest {
   project: ProjectFile;
   rayCount: number;
   seed: number;
+  /** CP5 — world-space tessellation of every imported CAD Part. */
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
 }
 
 export interface SingleJobRequest {
@@ -30,6 +33,7 @@ export interface SingleJobRequest {
   meta?: JobMeta;
   project: ProjectFile;
   ray: EmittedRay;
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
 }
 
 export interface FanJobRequest {
@@ -39,6 +43,7 @@ export interface FanJobRequest {
   project: ProjectFile;
   fan: FanOptions;
   seed: number;
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
 }
 
 /** Re-trace one ray of the last distribution plan (Ray Inspector). */
@@ -50,6 +55,7 @@ export interface RayDetailRequest {
   rayCount: number;
   seed: number;
   rayIndex: number;
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
 }
 
 export interface SweepJobRequest {
@@ -58,6 +64,7 @@ export interface SweepJobRequest {
   project: ProjectFile;
   config: SweepConfig;
   meta?: JobMeta;
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
 }
 
 export interface CancelRequest {

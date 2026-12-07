@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — core type definitions.
+ * GEISLI Engine v2.0 — core type definitions.
  *
  * This module is pure TypeScript: it must never import React, Three.js or any
  * browser-only API. Everything here runs unchanged in a Web Worker, in Node
@@ -70,7 +70,7 @@ export type InteractionType =
   | 'escape'
   | 'termination';
 
-export type Medium = 'air' | 'lgp';
+export type Medium = 'air' | 'lgp' | 'cad';
 
 export interface SurfaceRef {
   id: number;
@@ -182,6 +182,18 @@ export interface EnergyReport {
   coupledReflectorPower: number;
   /** Power reflected by the reflector at least once (W, not an energy bucket). */
   reflectorPower: number;
+  /**
+   * WO-R2-POC-CORRECTION §4.5 — Optical Accounting of a Guarded cavity.
+   * These are separated values, not new sinks: Guided is the power that left the
+   * LGP through the top face into the out-coupling side, Final Escape the total
+   * power that left the assembly, Residual the untracked remainder.
+   */
+  optical?: OpticalAccounting;
+  /** Power reflected by the reflector at least once (W, not an energy bucket). */
+  /** CP2 — Optical Guard bookkeeping (W). Incident is a diagnostic; the */
+  /** absorbed share is already inside `absorbed` and the reflected share is not */
+  /** an energy bucket (it is still being traced). */
+  guard?: { incident: number; absorbed: number; reflected: number };
   topLeakage: number;
   bottomLeakage: number;
   sideLeakage: number;
@@ -194,6 +206,23 @@ export interface EnergyReport {
   balanceError: number;
   /** balanceError / initial. */
   relativeError: number;
+}
+
+export interface OpticalAccounting {
+  /** Power incident on Guard surfaces (W). */
+  guardIncident: number;
+  /** Power reflected by Guard surfaces (W). */
+  guardReflected: number;
+  /** Power absorbed by Guard surfaces (W). */
+  guardAbsorbed: number;
+  /** Power that re-entered the LGP after leaving it (W). */
+  reEntry: number;
+  /** Power that left the LGP through its top face into the out-coupling side (W). */
+  guided: number;
+  /** Total power that finally escaped the assembly (W). */
+  finalEscape: number;
+  /** Power not resolved by the solver (W). */
+  residual: number;
 }
 
 export interface RayCountSummary {
@@ -217,6 +246,54 @@ export interface TraceResult {
   buffer: TraceBuffer;
   /** Non-invasive detector accumulators and the virtual X-scan. */
   detection: import('./detector').DetectionResult;
+  /** CP3 — segments for cache-based detector re-measurement (subsampled). */
+  measurement: MeasureSegmentCache;
+  /**
+   * WO-R2-POC-CORRECTION §5.2 — solver counters of this run (deterministic or
+   * fast), used by the profiling report and the status bar.
+   */
+  profile?: TraceProfile;
+}
+
+export interface TraceProfile {
+  solver: 'deterministic' | 'fast';
+  intersectionCalls: number;
+  fresnelEvaluations: number;
+  branchSplits: number;
+  guardHits: number;
+  reflectorHits: number;
+  bounces: number;
+  maxBouncesSeen: number;
+  rrKilled: number;
+  rrSurvived: number;
+  rrKilledPower: number;
+}
+
+/**
+ * CP3 — cache used by the Interactive Detector.
+ *
+ * A detector move must never re-run the ray tracing. The whole traced path is
+ * kept here (subsampled when the run is large, `rays / totalRays` gives the
+ * share represented) and `remeasure.ts` intersects it with the new plane.
+ */
+export interface MeasureSegmentCache {
+  /** Rays represented in the cache. */
+  rays: number;
+  /** Rays traced by the run. */
+  totalRays: number;
+  /** Segment count. */
+  count: number;
+  /** 6 floats per segment: x1,y1,z1,x2,y2,z2 */
+  positions: Float32Array;
+  /** Optical power at the segment start (W). */
+  power: Float32Array;
+  /** 1 = segment inside the LGP, 0 = air. */
+  medium: Uint8Array;
+  surfaceId: Uint16Array;
+  /** Final classification of the ray the segment belongs to. */
+  classification: Uint8Array;
+  rayIndex: Uint32Array;
+  sourceId: Uint16Array;
 }
 
 /** Structure-of-arrays render buffer; one entry per segment. */
@@ -240,4 +317,6 @@ export interface TraceBuffer {
   interaction: Uint8Array;
   /** classification code per segment */
   classification: Uint8Array;
+  /** medium code per segment: 0 = air, 1 = LGP (CP3 cache re-measurement) */
+  medium: Uint8Array;
 }

@@ -1,7 +1,7 @@
 import { NUMERIC } from './constants';
 import { sampleDirection, directionFromDeg } from './distribution';
 import { ledCenter } from './geometry';
-import { applyTilt } from './optics';
+import { applyTilt, sampleLambertian } from './optics';
 import { activeLed } from './project';
 import type { ProjectFile } from './project';
 import type { Vec3 } from './types';
@@ -58,7 +58,18 @@ export function raysPerLed(totalRays: number, ledCount: number): number[] {
  */
 export function createEmissionPlan(project: ProjectFile, options: EmissionOptions): EmittedRay[] {
   const led = activeLed(project);
-  const counts = raysPerLed(Math.max(1, Math.floor(options.rayCount)), led.count);
+  // CP5 §7 — imported LED Emitter Faces join the plan. Their share of the ray
+  // budget follows their share of the emitted power, so the total flux (and the
+  // Monte-Carlo sample size) stays what the project declares.
+  const emitters = project.parts
+    .filter((part) => part.geometrySource === 'imported' && part.enabled && part.opticalRole === 'led-emitter')
+    .flatMap((part) => (part.emitters ?? []).filter((e) => e.enabled && e.powerW > 0).map((e) => ({ partId: part.id, emitter: e })));
+  const emitterPower = emitters.reduce((sum, e) => sum + e.emitter.powerW, 0);
+  const ledPower = led.powerPerLed * led.count;
+  const totalPower = ledPower + emitterPower;
+  const requested = Math.max(1, Math.floor(options.rayCount));
+  const ledRays = totalPower > 0 ? Math.max(emitters.length > 0 ? 0 : 1, Math.round((requested * ledPower) / totalPower)) : requested;
+  const counts = raysPerLed(Math.max(1, ledRays), led.count);
   const total = counts.reduce((a, b) => a + b, 0);
   const perRayPower = (led.powerPerLed * led.count) / Math.max(1, total);
   const hTilt = led.horizontalTiltDeg * DEG;
@@ -91,6 +102,54 @@ export function createEmissionPlan(project: ProjectFile, options: EmissionOption
       });
     }
   }
+
+  // Imported emitter Faces: area-uniform origin, cosine-lobe direction around
+  // the declared emission normal, power split proportional to each Face.
+  emitters.forEach(({ emitter }, emitterIndex) => {
+    const share = totalPower > 0 ? emitter.powerW / totalPower : 0;
+    const n = Math.max(1, Math.round(requested * share));
+    const rng = mulberry32(mixSeed(options.seed, 0x5eed + emitterIndex, 0x51ed));
+    const dir = normalize(emitter.direction);
+    const helper = Math.abs(dir.z) < 0.9 ? vec3(0, 0, 1) : vec3(1, 0, 0);
+    let uAxis = normalize({
+      x: helper.y * dir.z - helper.z * dir.y,
+      y: helper.z * dir.x - helper.x * dir.z,
+      z: helper.x * dir.y - helper.y * dir.x,
+    });
+    if (Math.hypot(uAxis.x, uAxis.y, uAxis.z) < 1e-9) uAxis = vec3(1, 0, 0);
+    const vAxis = normalize({
+      x: dir.y * uAxis.z - dir.z * uAxis.y,
+      y: dir.z * uAxis.x - dir.x * uAxis.z,
+      z: dir.x * uAxis.y - dir.y * uAxis.x,
+    });
+    const cosHalf = Math.cos(Math.max(1, Math.min(89, emitter.halfAngleDeg)) * DEG);
+    for (let k = 0; k < n; k += 1) {
+      const su = (rng() - 0.5) * emitter.uSizeMm;
+      const sv = (rng() - 0.5) * emitter.vSizeMm;
+      const origin = vec3(
+        emitter.origin.x + uAxis.x * su + vAxis.x * sv,
+        emitter.origin.y + uAxis.y * su + vAxis.y * sv,
+        emitter.origin.z + uAxis.z * su + vAxis.z * sv,
+      );
+      // Cosine-weighted direction inside the declared cone.
+      let sample = sampleLambertian(rng(), rng());
+      const facing = sample.z < cosHalf ? Math.sqrt(Math.max(0, 1 - cosHalf * cosHalf)) / Math.max(1e-9, Math.hypot(sample.x, sample.y)) : 1;
+      if (sample.z < cosHalf) sample = vec3(sample.x * facing, sample.y * facing, cosHalf);
+      const direction = normalize(vec3(
+        uAxis.x * sample.x + vAxis.x * sample.y + dir.x * sample.z,
+        uAxis.y * sample.x + vAxis.y * sample.y + dir.y * sample.z,
+        uAxis.z * sample.x + vAxis.z * sample.y + dir.z * sample.z,
+      ));
+      out.push({
+        origin,
+        direction,
+        power: emitter.powerW / n,
+        sourceId: led.count + emitterIndex,
+        thetaDeg: (Math.atan2(direction.y, direction.x) * 180) / Math.PI,
+        phiDeg: (Math.asin(Math.max(-1, Math.min(1, direction.z))) * 180) / Math.PI,
+      });
+    }
+  });
   return out;
 }
 

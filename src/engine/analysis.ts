@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — Optical Analysis Workbench KPIs (RC2).
+ * GEISLI Engine v2.0 — Optical Analysis Workbench KPIs (RC2).
  *
  * Definitions (also documented in docs/PHYSICS-SPEC.md §KPI):
  *

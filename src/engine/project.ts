@@ -7,8 +7,11 @@
  * surface IDs must not change.
  */
 
-export const SCHEMA_VERSION = '1.1.0';
-export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0'];
+export const SCHEMA_VERSION = '1.3.0';
+export const SUPPORTED_SCHEMA_VERSIONS = ['1.0.0', '1.1.0', '1.2.0', '1.3.0'];
+
+import { createDefaultParts, ensureParts } from './parts';
+import type { PartConfig } from './parts';
 
 export type SourceType = 'point' | 'rectangular';
 export type DistributionKind = 'lambertian' | 'generalized-lambertian' | 'uniform' | 'custom';
@@ -130,6 +133,32 @@ export interface SimulationConfig {
   minPowerAbs: number;
   /** Include Beer–Lambert bulk absorption in the LGP. */
   bulkAbsorption: boolean;
+  /**
+   * WO-R2-POC-CORRECTION §5.3 — Solver mode.
+   *   deterministic — Fresnel branches are all followed (reference / inspector)
+   *   fast          — probabilistic Fresnel + Russian Roulette (large sweeps)
+   *   auto          — fast for distribution runs with Guards or ≥2,000 rays
+   */
+  solverMode?: SolverMode;
+}
+
+export type SolverMode = 'deterministic' | 'fast' | 'auto';
+
+/** WO-R2-POC-CORRECTION §8 — user-controlled CAD tessellation quality. */
+export interface TessellationConfig {
+  preset: 'fast' | 'standard' | 'fine';
+  /** Effective linear deflection (mm) — Advanced override of the preset. */
+  linearDeflectionMm?: number;
+  /** Effective angular deflection (rad) — Advanced override of the preset. */
+  angularDeflectionRad?: number;
+}
+
+/** WO-R2-POC-CORRECTION §4.4 — the BLU structure preset last applied. */
+export interface BlueprintConfig {
+  preset: 'open-lgp' | 'entrance-shielded-blu' | 'edge-wrapped-blu';
+  name: string;
+  appliedAt: string;
+  notes: string[];
 }
 
 export interface DetectorConfig {
@@ -215,8 +244,48 @@ export interface ProjectMetadata {
   engine: string;
 }
 
+/**
+ * R2 CP3 (§10) — Effective Serration of a planar entrance face.
+ *
+ * The equivalent model doubles the horizontal (LED pitch axis, θ) angular
+ * spread, keeps the vertical (φ) angle and carries the same optical power. It is
+ * mutually exclusive with a physical serration / lenticular CAD surface.
+ */
+export interface SerrationConfig {
+  enabled: boolean;
+  /** Reference full angle at half intensity of the planar entrance (deg). */
+  referenceFullAngleDeg: number;
+  /** Target full angle after the equivalent expansion (deg). */
+  targetFullAngleDeg: number;
+  /** Horizontal angular expansion factor (2 = ×2). */
+  horizontalExpansion: number;
+  /** Keep the vertical angle unchanged. */
+  preserveVertical: boolean;
+  /** Per-ray power is unchanged, so the total optical power is preserved. */
+  preservePower: boolean;
+}
+
+/**
+ * R2 CP4/CP6 (§5, §12) — an imported STEP exchange file kept with the project.
+ *
+ * The text is the original CAD B-Rep source of every Imported Part: the worker
+ * re-imports it after a reload so Export always writes real B-Rep, never the
+ * rendering mesh. `.luminea.zip` stores the same exchange as `assembly.step`.
+ */
+export interface CadSource {
+  /** SHA-256 of `stepText` — the imported geometry identity. */
+  hash: string;
+  fileName: string;
+  stepText: string;
+  importedAt: string;
+  bodyCount: number;
+  /** Declared length unit of the file (geometry is read in mm by the kernel). */
+  unit: string;
+  schema: string;
+}
+
 export interface ProjectFile {
-  /** Schema 1.0.0 (RC1) or 1.1.0 (RC2). Imported 1.0.0 files are migrated. */
+  /** 1.0.0 (RC1) … 1.3.0 (R2 CP6). Imported older files are migrated. */
   schemaVersion: string;
   metadata: ProjectMetadata;
   geometry: { lgp: LgpConfig };
@@ -228,6 +297,16 @@ export interface ProjectFile {
   simulation: SimulationConfig;
   analysis: AnalysisConfig;
   savedCases: SavedCase[];
+  /** R2 CP1 — canonical CAD Part model (schema 1.2.0). */
+  parts: PartConfig[];
+  /** R2 CP3 — equivalent serration model of the planar entrance face. */
+  serration: SerrationConfig;
+  /** R2 CP4/CP6 — original STEP sources of the Imported Parts. */
+  cadSources: CadSource[];
+  /** WO-R2-POC-CORRECTION §8 — tessellation quality of the render/optical mesh. */
+  tessellation?: TessellationConfig;
+  /** WO-R2-POC-CORRECTION §4.4 — the BLU structure preset last applied. */
+  blueprint?: BlueprintConfig;
 }
 
 export interface ValidationResult {
@@ -240,7 +319,7 @@ const DEMO_TIMESTAMP = '2026-12-02T00:00:00.000Z';
 
 /** Section 16 — Default Demo Project (synthetic, not a product specification). */
 export function createDefaultProject(): ProjectFile {
-  return {
+  const project: ProjectFile = {
     schemaVersion: SCHEMA_VERSION,
     metadata: {
       id: 'demo-bluelightguide',
@@ -250,8 +329,8 @@ export function createDefaultProject(): ProjectFile {
       author: 'HD2Lab',
       createdAt: DEMO_TIMESTAMP,
       modifiedAt: DEMO_TIMESTAMP,
-      app: 'LUMINÉA R1.0.0-rc.2',
-      engine: 'GEISLI Engine v1.0',
+      app: 'LUMINÉA R2.0.0-poc.2',
+      engine: 'GEISLI Engine v2.0',
     },
     geometry: {
       lgp: { length: 30, width: 30, thickness: 1.5 },
@@ -318,6 +397,7 @@ export function createDefaultProject(): ProjectFile {
       minPowerFraction: 1e-6,
       minPowerAbs: 1e-9,
       bulkAbsorption: true,
+      solverMode: 'deterministic',
     },
     analysis: {
       roiStartX: 2,
@@ -334,7 +414,20 @@ export function createDefaultProject(): ProjectFile {
       xScanBins: 40,
     },
     savedCases: [],
+    parts: [],
+    serration: {
+      enabled: false,
+      referenceFullAngleDeg: 60,
+      targetFullAngleDeg: 120,
+      horizontalExpansion: 2,
+      preserveVertical: true,
+      preservePower: true,
+    },
+    cadSources: [],
+    tessellation: { preset: 'standard' },
   };
+  project.parts = createDefaultParts(project);
+  return project;
 }
 
 /** WO-04 §8.1–8.3 — the four non-invasive detectors of the default project. */
@@ -534,7 +627,20 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
     analysis: { ...base.analysis, ...(raw.analysis ?? {}) },
     simulation: { ...base.simulation, ...(raw.simulation ?? {}) },
     savedCases: Array.isArray(raw.savedCases) ? raw.savedCases : [],
+    parts:
+      Array.isArray(raw.parts) && raw.parts.length ? (raw.parts as PartConfig[]) : [],
+    serration: { ...base.serration, ...(raw.serration ?? {}) },
+    cadSources: Array.isArray(raw.cadSources) ? raw.cadSources : [],
+    tessellation: { ...base.tessellation, ...(raw.tessellation ?? {}) },
+    blueprint: raw.blueprint,
   }) as ProjectFile;
+
+  // R2 CP1 — a 1.0.0 / 1.1.0 project has no Part model yet: derive it from the
+  // legacy sections once, then keep the two views in sync.
+  const createdParts = ensureParts(project);
+  if (createdParts > 0) {
+    applied.push(`parts: ${createdParts} CAD Parts derived from the legacy geometry`);
+  }
 
   // RC1 → RC2 distribution: derive independent H/V angles.
   const legacySources = project.lightSources.filter((led) => {
@@ -586,6 +692,20 @@ export function migrateProject(input: unknown): { project: ProjectFile; migratio
       d.classificationFilter = 'all';
     }
     if (!Array.isArray(d.sourceFilter) && d.sourceFilter !== 'all') d.sourceFilter = 'all';
+  }
+
+  // R2 CP4 — an imported Part without its STEP source cannot rebuild its B-Rep
+  // after a reload; say so instead of pretending the geometry is available.
+  const imported = project.parts.filter((p) => p.geometrySource === 'imported');
+  const sourceHashes = new Set(project.cadSources.map((s) => s.hash));
+  const orphan = imported.filter((p) => p.cad && !sourceHashes.has(p.cad.hash));
+  if (orphan.length > 0) {
+    warnings.push(
+      `${orphan.length} imported Part(s) have no STEP source in the project — re-import the exchange file to restore their B-Rep.`,
+    );
+  }
+  if (project.cadSources.length > 0) {
+    applied.push(`cadSources: ${project.cadSources.length} STEP exchange file(s) available for re-import`);
   }
 
   project.schemaVersion = SCHEMA_VERSION;
@@ -783,6 +903,91 @@ export function validateProject(input: unknown): ValidationResult {
     }
     if (!isNum(p.simulation.minPowerFraction) || p.simulation.minPowerFraction <= 0) {
       errors.push('simulation.minPowerFraction must be > 0.');
+    }
+  }
+
+  // R2 CP1 — Part model (optional in an imported 1.1.0 file, filled on migrate).
+  if (p.parts !== undefined && !Array.isArray(p.parts)) {
+    errors.push('parts must be an array of CAD Parts.');
+  }
+  const parts = Array.isArray(p.parts) ? p.parts : [];
+  const partIds = new Set<string>();
+  for (const [i, part] of parts.entries()) {
+    const tag = `parts[${i}]`;
+    if (typeof part?.id !== 'string' || part.id.length === 0) errors.push(`${tag}.id is required.`);
+    else if (partIds.has(part.id)) errors.push(`${tag}.id "${part.id}" is duplicated.`);
+    else partIds.add(part.id);
+    if (!isNum(part?.geometryRevision) || part.geometryRevision < 1) {
+      errors.push(`${tag}.geometryRevision must be ≥ 1.`);
+    }
+    if (part?.geometrySource === 'native' && !part.native) {
+      errors.push(`${tag}.native is required for a native Part.`);
+    }
+    if (part?.native) {
+      const s = part.native.sizeMm;
+      if (!s || !isNum(s.x) || !isNum(s.y) || !isNum(s.z) || s.x <= 0 || s.y <= 0 || s.z <= 0) {
+        errors.push(`${tag}.native.sizeMm must be positive X/Y/Z.`);
+      }
+    }
+    if (!part?.transform || !part.transform.positionMm || !part.transform.rotationDeg) {
+      errors.push(`${tag}.transform (position/rotation) is required.`);
+    }
+    if (part?.geometrySource === 'imported') {
+      if (!part.cad) {
+        errors.push(`${tag}.cad is required for an imported Part.`);
+      } else {
+        if (typeof part.cad.hash !== 'string' || part.cad.hash.length === 0) {
+          errors.push(`${tag}.cad.hash is required.`);
+        }
+        if (typeof part.cad.bodyId !== 'string' || part.cad.bodyId.length === 0) {
+          errors.push(`${tag}.cad.bodyId is required.`);
+        }
+        if (part.cad.faceMapping !== 'preserved' && part.cad.faceMapping !== 'unavailable') {
+          errors.push(`${tag}.cad.faceMapping must be preserved or unavailable.`);
+        }
+      }
+    }
+    if (part?.faceRoles !== undefined && !Array.isArray(part.faceRoles)) {
+      errors.push(`${tag}.faceRoles must be an array.`);
+    }
+    if (part?.emitters !== undefined && !Array.isArray(part.emitters)) {
+      errors.push(`${tag}.emitters must be an array.`);
+    }
+  }
+
+  // R2 CP4/CP6 — STEP sources of the Imported Parts.
+  if (p.cadSources !== undefined && !Array.isArray(p.cadSources)) {
+    errors.push('cadSources must be an array.');
+  }
+  const cadSources = Array.isArray(p.cadSources) ? p.cadSources : [];
+  const cadHashes = new Set<string>();
+  for (const [i, source] of cadSources.entries()) {
+    const tag = `cadSources[${i}]`;
+    if (typeof source?.hash !== 'string' || source.hash.length === 0) errors.push(`${tag}.hash is required.`);
+    else if (cadHashes.has(source.hash)) errors.push(`${tag}.hash "${source.hash}" is duplicated.`);
+    else cadHashes.add(source.hash);
+    if (typeof source?.fileName !== 'string') errors.push(`${tag}.fileName is required.`);
+    if (typeof source?.stepText !== 'string' || source.stepText.length === 0) {
+      errors.push(`${tag}.stepText is required.`);
+    }
+  }
+  for (const [i, part] of parts.entries()) {
+    if (part?.geometrySource === 'imported' && part.cad && cadSources.length > 0 && !cadHashes.has(part.cad.hash)) {
+      warnings.push(`parts[${i}] references a STEP hash that is not in cadSources — B-Rep cannot be rebuilt.`);
+    }
+  }
+
+  // R2 CP3 — serration block.
+  if (p.serration) {
+    const s = p.serration;
+    if (!isNum(s.referenceFullAngleDeg) || s.referenceFullAngleDeg <= 0 || s.referenceFullAngleDeg >= 180) {
+      errors.push('serration.referenceFullAngleDeg must be within (0, 180).');
+    }
+    if (!isNum(s.horizontalExpansion) || s.horizontalExpansion < 1 || s.horizontalExpansion > 4) {
+      errors.push('serration.horizontalExpansion must be within 1…4.');
+    }
+    if (!isNum(s.targetFullAngleDeg) || s.targetFullAngleDeg <= 0 || s.targetFullAngleDeg > 180) {
+      errors.push('serration.targetFullAngleDeg must be within (0, 180].');
     }
   }
 

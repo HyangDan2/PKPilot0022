@@ -3576,3 +3576,179 @@ input[type='range']::-moz-range-thumb {
     position: relative;
   }
 }
+
+/* ── R2 CP1–CP3 additions ────────────────────────────────────────────────── */
+.tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel-alt);
+}
+.tree-actions .tree-note {
+  margin-left: auto;
+}
+.tree-row {
+  position: relative;
+}
+.tree-switch {
+  position: absolute;
+  right: 8px;
+  top: 6px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 1px 5px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  background: var(--panel);
+}
+.tree-switch.on {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+}
+.text-input {
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--panel);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 6px;
+}
+.text-input:focus {
+  outline: none;
+  border-color: var(--accent-line);
+}
+.btn.danger {
+  color: #b91c1c;
+  border-color: #fca5a5;
+}
+.preview-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+  padding: 6px 8px;
+  border: 1px dashed var(--accent-line);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  font-size: 10.5px;
+  color: var(--text-mid);
+}
+
+/* R2 CP4/CP5 — STEP exchange + Face Optical Role editor */
+.step-exchange {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mini-note.warn,
+.tree-foot.warn {
+  border-left-color: #d97706;
+  background: rgba(217, 119, 6, 0.1);
+  color: var(--text-mid);
+}
+.note-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.face-table {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.face-row {
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--panel-sunken);
+}
+.face-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  color: var(--text-dim);
+}
+.face-head span {
+  font-weight: 600;
+  color: var(--text-mid);
+}
+.face-head em {
+  font-style: normal;
+  font-variant-numeric: tabular-nums;
+}
+.select-input {
+  font-size: 9.5px;
+  padding: 2px 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+  max-width: 150px;
+}
+
+/* WO-R2-POC-CORRECTION — Interactive Detector lifecycle + Optical Accounting */
+.readout {
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-mid);
+  padding: 3px 0;
+}
+.preview-banner.exact {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.optical-accounting {
+  margin: 8px 12px 0;
+}
+.accounting-grid {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) auto;
+  gap: 2px 16px;
+  padding: 6px 10px 10px;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+.accounting-grid span {
+  color: var(--text-mid);
+}
+.accounting-grid strong {
+  text-align: right;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* WO-R2-POC-CORRECTION — BLU presets + independent Visibility toggle */
+.tree-presets {
+  padding: 4px 8px 6px;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.tree-presets .preset {
+  flex: 1 1 auto;
+  font-size: 9.5px;
+  padding: 3px 4px;
+}
+.tree-switch.vis {
+  min-width: 18px;
+  opacity: 0.8;
+  font-weight: 600;
+}

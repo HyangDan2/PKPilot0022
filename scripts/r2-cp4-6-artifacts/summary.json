@@ -1,0 +1,84 @@
+{
+  "checks": [
+    {
+      "ok": true,
+      "name": "production build boots from /PKPilot0022/",
+      "detail": "http://127.0.0.1:54291/PKPilot0022/"
+    },
+    {
+      "ok": true,
+      "name": "Assembly STEP export downloads a STEP exchange",
+      "detail": "assembly.step · 203334 bytes"
+    },
+    {
+      "ok": true,
+      "name": "exported STEP carries PRODUCT names",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "exported STEP declares AP242",
+      "detail": "ISO-10303-21; HEADER; FILE_DESCRIPTION(('Open CASCADE Model'),'2;1'); FILE_NAME('Open CASCADE Shape Model','2026-12-03T1"
+    },
+    {
+      "ok": true,
+      "name": ".luminea.zip contains project.json, manifest.json, assembly.step",
+      "detail": "project.json, assembly.step, manifest.json"
+    },
+    {
+      "ok": true,
+      "name": "manifest maps Part IDs to CAD bodies and passes checks",
+      "detail": "parts=14 schema=1.3.0"
+    },
+    {
+      "ok": true,
+      "name": "Part drawer exposes STEP exchange",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "STEP import adds one Part per Body (not one merged mesh)",
+      "detail": "+ Part\n14 Parts → + Part\n27 Parts"
+    },
+    {
+      "ok": true,
+      "name": "imported Bodies without an Optical Role are reported as excluded",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "STEP Replace keeps the LGP Part ID and reports the exchange",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "Face Mapping loss is displayed (no silent inheritance)",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "Distribution Run succeeds on the imported LGP (hybrid BVH)",
+      "detail": "%\nUniformity · edge\n0.4 %\nUniformity · ROI end\n71.4 %\nMixing Distance\n미달\nGuided Power\n4.092 W\nCURRENT\nGEISLI Engine v1.0"
+    },
+    {
+      "ok": true,
+      "name": "KPI is produced after the imported-LGP run",
+      "detail": "10,000 rays · 296,430 segments · 1505 ms | Coupling | 87.23 % | Uniformity · edge | 0.4 % | Uniformity · ROI end | 71.4 % | Mixing Distance | 미달 | Guided Power | 4.092 W | CURRENT | GEISLI Engine v1.0"
+    },
+    {
+      "ok": true,
+      "name": "`.luminea.zip` re-import restores the project",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "no external network request",
+      "detail": ""
+    },
+    {
+      "ok": true,
+      "name": "no console/page error",
+      "detail": ""
+    }
+  ]
+}

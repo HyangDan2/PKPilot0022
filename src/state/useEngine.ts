@@ -4,6 +4,9 @@ import type { ProjectFile } from '../engine/project';
 import type { SweepConfig, SweepResult } from '../engine/sweep';
 import type { DistributionRunConfig, FanRayConfig, SingleRayConfig } from './types';
 import type { JobMeta } from '../worker/protocol';
+import type { ImportedMeshData } from '../engine/cad/imported';
+
+type ImportedMeshes = Record<string, ImportedMeshData | undefined>;
 
 export interface JobResult {
   result: import('../engine/types').TraceResult;
@@ -103,7 +106,7 @@ export function useEngineWorker() {
     promise.then((value) => value as JobResult);
 
   const runDistribution = useCallback(
-    (project: ProjectFile, config: DistributionRunConfig, meta?: JobMeta) => {
+    (project: ProjectFile, config: DistributionRunConfig, meta?: JobMeta, importedMeshes?: ImportedMeshes) => {
       seqRef.current += 1;
       return asTrace(post({
         id: seqRef.current,
@@ -112,13 +115,14 @@ export function useEngineWorker() {
         rayCount: config.rayCount,
         seed: config.seed,
         meta,
+        importedMeshes,
       }));
     },
     [post],
   );
 
   const runSingle = useCallback(
-    (project: ProjectFile, config: SingleRayConfig, meta?: JobMeta) => {
+    (project: ProjectFile, config: SingleRayConfig, meta?: JobMeta, importedMeshes?: ImportedMeshes) => {
       seqRef.current += 1;
       const ray = createSingleRay(project, {
         ledIndex: config.ledIndex,
@@ -126,13 +130,13 @@ export function useEngineWorker() {
         phiDeg: config.phiDeg,
         power: project.lightSources[0].powerPerLed,
       });
-      return asTrace(post({ id: seqRef.current, type: 'single', project, ray, meta }));
+      return asTrace(post({ id: seqRef.current, type: 'single', project, ray, meta, importedMeshes }));
     },
     [post],
   );
 
   const runFan = useCallback(
-    (project: ProjectFile, config: FanRayConfig, meta?: JobMeta) => {
+    (project: ProjectFile, config: FanRayConfig, meta?: JobMeta, importedMeshes?: ImportedMeshes) => {
       seqRef.current += 1;
       const rays = createFanRays(project, config);
       void rays;
@@ -152,13 +156,14 @@ export function useEngineWorker() {
         },
         seed: project.simulation.randomSeed,
         meta,
+        importedMeshes,
       }));
     },
     [post],
   );
 
   const runRayDetail = useCallback(
-    (project: ProjectFile, config: DistributionRunConfig, rayIndex: number, meta?: JobMeta) => {
+    (project: ProjectFile, config: DistributionRunConfig, rayIndex: number, meta?: JobMeta, importedMeshes?: ImportedMeshes) => {
       seqRef.current += 1;
       return asTrace(post({
         id: seqRef.current,
@@ -168,15 +173,16 @@ export function useEngineWorker() {
         seed: config.seed,
         rayIndex,
         meta,
+        importedMeshes,
       }));
     },
     [post],
   );
 
   const runSweep = useCallback(
-    (project: ProjectFile, config: SweepConfig, meta?: JobMeta): Promise<SweepJobResult> => {
+    (project: ProjectFile, config: SweepConfig, meta?: JobMeta, importedMeshes?: ImportedMeshes): Promise<SweepJobResult> => {
       seqRef.current += 1;
-      return post({ id: seqRef.current, type: 'sweep', project, config, meta }).then(
+      return post({ id: seqRef.current, type: 'sweep', project, config, meta, importedMeshes }).then(
         (value) => value as SweepJobResult,
       );
     },

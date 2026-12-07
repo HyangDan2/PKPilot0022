@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import { activeLed, activeReflector } from '../engine/project';
 import type { ProjectFile } from '../engine/project';
+import { PART_LABEL, isGuardKind, unassignedImportedParts } from '../engine/parts';
+import { effectiveSerration } from '../engine/serration';
 import type { ObjectSelection } from '../state/types';
 
 interface ObjectTreeProps {
@@ -9,6 +11,12 @@ interface ObjectTreeProps {
   onSelect: (selection: ObjectSelection | null) => void;
   /** Mobile drawer mode. */
   onNavigate?: () => void;
+  /** CP1 — Part CRUD entry points. */
+  onCreatePart?: () => void;
+  onTogglePart?: (partId: string, enabled: boolean) => void;
+  /** CP2 §4.4 — BLU structure presets. */
+  onApplyPreset?: (id: 'open-lgp' | 'entrance-shielded-blu' | 'edge-wrapped-blu') => void;
+  onToggleVisibility?: (partId: string, visible: boolean) => void;
 }
 
 interface Row {
@@ -30,10 +38,21 @@ const num = (v: number, digits = 2): string => {
  * Each row carries only the summary value an engineer reads at a glance; the
  * full property list lives in the drawer for the selected object.
  */
-export function ObjectTree({ project, selection, onSelect, onNavigate }: ObjectTreeProps) {
+export function ObjectTree({
+  project,
+  selection,
+  onSelect,
+  onNavigate,
+  onCreatePart,
+  onTogglePart,
+  onApplyPreset,
+  onToggleVisibility,
+}: ObjectTreeProps) {
   const led = activeLed(project);
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
+  const serration = effectiveSerration(project);
+  const unassigned = unassignedImportedParts(project);
 
   const rows = useMemo<Row[]>(() => {
     const out: Row[] = [
@@ -91,6 +110,30 @@ export function ObjectTree({ project, selection, onSelect, onNavigate }: ObjectT
         depth: 0,
         selection: { kind: 'shading' },
       },
+      ...project.parts
+        .filter((part) => isGuardKind(part.kind) || part.kind === 'imported')
+        .map<Row>((part) => ({
+          key: `part-${part.id}`,
+          label: part.name,
+          summary: `${part.enabled ? 'ON' : 'OFF'} · ${
+            part.geometrySource === 'imported'
+              ? part.opticalRole === 'non-optical'
+                ? 'STEP · 광학 미할당 (제외)'
+                : `STEP · ${part.opticalRole}`
+              : `R ${Math.round((part.opticalProperties.reflectance ?? 0) * 100)}%`
+          } · ${PART_LABEL[part.kind]}`,
+          depth: 1,
+          selection: { kind: 'part', partId: part.id },
+        })),
+      {
+        key: 'serration',
+        label: 'Effective Serration',
+        summary: serration.active
+          ? `ON · ×${serration.expansion} · ${serration.referenceFullAngleDeg}° → ${serration.targetFullAngleDeg}°`
+          : `OFF${serration.reason ? ' · ' + serration.reason : ''}`,
+        depth: 0,
+        selection: { kind: 'serration' },
+      },
       {
         key: 'detectors',
         label: 'Detectors',
@@ -131,6 +174,7 @@ export function ObjectTree({ project, selection, onSelect, onNavigate }: ObjectT
     if (!s || !selection) return false;
     if (s.kind !== selection.kind) return false;
     if (s.kind === 'detector') return s.detectorId === selection.detectorId;
+    if (s.kind === 'part') return s.partId === selection.partId;
     return true;
   };
 
@@ -140,6 +184,40 @@ export function ObjectTree({ project, selection, onSelect, onNavigate }: ObjectT
         <span>Model Tree</span>
         <span className="tree-note">mm · deg</span>
       </div>
+      <div className="tree-actions">
+        <button
+          type="button"
+          className="ghost-btn tiny"
+          onClick={() => onCreatePart?.()}
+          data-testid="create-part"
+          title="새 CAD Part를 추가합니다."
+        >
+          + Part
+        </button>
+        <span className="tree-note">{project.parts.length} Parts</span>
+      </div>
+      {onApplyPreset && (
+        <div className="preset-row tree-presets" data-testid="blu-presets">
+          {(
+            [
+              ['open-lgp', 'Open LGP'],
+              ['entrance-shielded-blu', 'Entrance Shielded'],
+              ['edge-wrapped-blu', 'Edge Wrapped'],
+            ] as Array<['open-lgp' | 'entrance-shielded-blu' | 'edge-wrapped-blu', string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`preset ${project.blueprint?.preset === id ? 'active' : ''}`}
+              onClick={() => onApplyPreset(id)}
+              data-testid={`preset-${id}`}
+              title={id === 'open-lgp' ? 'R1/R2 회귀 기준 구조' : '실제 BLU 입광부 구조'}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="tree-body" role="tree" aria-label="Optical model">
         <div className="tree-root">Optical Model</div>
         {rows.map((row) => (
@@ -159,9 +237,54 @@ export function ObjectTree({ project, selection, onSelect, onNavigate }: ObjectT
           >
             <span className="tree-label">{row.label}</span>
             <span className="tree-summary">{row.summary}</span>
+            {row.selection?.kind === 'part' && onToggleVisibility && (
+              <span
+                className={`tree-switch vis ${project.parts.find((p) => p.id === row.selection?.partId)?.visible ? 'on' : ''}`}
+                role="switch"
+                aria-checked={project.parts.find((p) => p.id === row.selection?.partId)?.visible ?? false}
+                aria-label="Visibility"
+                tabIndex={0}
+                title="Viewport 표시 (Optical Enable과 독립)"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const partId = row.selection?.partId;
+                  if (!partId) return;
+                  const part = project.parts.find((p) => p.id === partId);
+                  onToggleVisibility(partId, !part?.visible);
+                }}
+              >
+                {project.parts.find((p) => p.id === row.selection?.partId)?.visible ? 'V' : '—'}
+              </span>
+            )}
+            {row.selection?.kind === 'part' && (
+              <span
+                className={`tree-switch ${project.parts.find((p) => p.id === row.selection?.partId)?.enabled ? 'on' : ''}`}
+                role="switch"
+                aria-checked={
+                  project.parts.find((p) => p.id === row.selection?.partId)?.enabled ?? false
+                }
+                tabIndex={0}
+                title="Part Optical ON/OFF"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const partId = row.selection?.partId;
+                  if (!partId) return;
+                  const part = project.parts.find((p) => p.id === partId);
+                  onTogglePart?.(partId, !part?.enabled);
+                }}
+              >
+                {project.parts.find((p) => p.id === row.selection?.partId)?.enabled ? 'ON' : 'OFF'}
+              </span>
+            )}
           </button>
         ))}
       </div>
+      {unassigned.length > 0 && (
+        <div className="tree-foot warn" data-testid="unassigned-imported">
+          광학 미할당 Imported Part {unassigned.length}개 — 시뮬레이션에서 제외됩니다. Part를 선택해 Optical Role을
+          지정하세요.
+        </div>
+      )}
       <div className="tree-foot">
         객체를 선택하면 Property Drawer가 열립니다. 선택 해제 시 Viewport가 넓어집니다.
       </div>

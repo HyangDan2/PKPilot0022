@@ -146,7 +146,7 @@ interface TraceOptions {
   shouldCancel?: () => boolean;
 }
 
-traceRays(project, rays, options): { result: TraceResult; detailRays: Map<number, RayPath> }
+traceRays(project, rays, options, importedMeshes?): { result: TraceResult; detailRays: Map<number, RayPath> }
 traceSingleRay(project, ray, options): RayPath
 traceDetailed(project, rays, options): RayPath[]
 ```
@@ -163,6 +163,19 @@ interface TraceResult {
 
 `TraceBuffer` 필드: `positions(6/seg)`, `rayIndex`, `surfaceId`, `power`, `pathLength`,
 `emissionAngleDeg`, `sourceId`, `interaction`, `classification`.
+
+### Imported CAD Body (R2 CP5)
+
+`importedMeshes`는 `Record<partId, ImportedMeshData>`로, CAD Worker가 만든 **world-space 삼각형**
+(`positions`, `normals`, `faceIds`, `faceInfo`)입니다. 엔진은 Mesh를 `TriangleBvh`로 인덱싱하고 분석
+Surface와 거리 비교해 가장 가까운 Impact를 씁니다. Optical Role이 없는 Body는 장면에서 제외되며, 기본
+굴절률/반사율을 대신 넣지 않습니다.
+
+```ts
+import { buildHybridBodies, TriangleBvh } from './engine/cad/imported';
+const scene = buildHybridBodies(project, meshes); // bodies + excluded + missingMesh
+const bvh = new TriangleBvh(mesh);                // nearest triangle hit
+```
 
 ### 결정론
 - 각 branch는 `mixSeed(seed, globalRayIndex, bounce, branch)`로 독립 RNG를 가집니다.

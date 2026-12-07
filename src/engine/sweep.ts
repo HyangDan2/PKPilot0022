@@ -1,5 +1,5 @@
 /**
- * GEISLI Engine v1.0 — Parameter Sweep (WO-06).
+ * GEISLI Engine v2.0 — Parameter Sweep (WO-06).
  *
  * Angular sweep
  *   theta / phi  : individual-ray beam direction. Each case traces a fan of
@@ -459,13 +459,14 @@ export function executeSweepCase(
   index: number,
   a: number,
   b: number | null,
+  importedMeshes: Record<string, import('./cad/imported').ImportedMeshData | undefined> = {},
 ): SweepCaseResult {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   const built = buildSweepCase(project, config, a, b);
   const result = traceRays(built.project, built.rays, {
     seed: config.seed,
     bufferStride: Math.max(1, Math.ceil(built.rays.length / 400)),
-  }).result;
+  }, importedMeshes).result;
   const kpi = computeKpi(result, built.project);
   const grid = result.detection.detectors.find((d) => d.id === 'det-primary') ?? result.detection.detectors[0];
   const profile = grid ? profileAlongU(grid) : null;
@@ -581,6 +582,7 @@ export function runSweep(
   options: {
     onCase?: (done: number, total: number, last: SweepCaseResult) => void;
     shouldCancel?: () => boolean;
+    importedMeshes?: Record<string, import('./cad/imported').ImportedMeshData | undefined>;
   } = {},
 ): SweepResult {
   const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -596,7 +598,7 @@ export function runSweep(
         cancelled = true;
         break outer;
       }
-      const c = executeSweepCase(project, config, cases.length, valuesA[ai], valuesB[bi]);
+      const c = executeSweepCase(project, config, cases.length, valuesA[ai], valuesB[bi], options.importedMeshes);
       cases.push(c);
       options.onCase?.(cases.length, total, c);
     }

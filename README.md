@@ -4,18 +4,74 @@
 
 LUMINÉA는 GitHub Pages에서 독립 실행되는 3D 기하광학 시뮬레이션 워크벤치입니다. Edge-lit BLU의
 협소한 LED 차폐영역(Shading Area)에서 발생하는 입광과 광혼합을 정량적으로 해석하기 위해
-**GEISLI Engine v1.0**을 사용합니다.
+**GEISLI Engine v2.0**을 사용합니다.
 
 | Item | Value |
 | --- | --- |
 | Project ID | PKPilot0022 |
-| Engine | GEISLI Engine v1.0 |
-| Release (this branch) | **R1.0.0-rc.2 — WO-R1-RC2 + Addendum Rev.1 (Release Candidate)** |
-| Branch | `fix/r1-rc2-qualification` (base: `feat/r1-optical-workbench`) |
-| Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest |
-| Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`) |
+| Engine | GEISLI Engine v2.0 |
+| Release (this branch) | **R2.0.0-poc.2** — WO-R2-POC-CORRECTION (base `feat/r2-poc-cad` @ `0a4eab2`) |
+| Branch | `fix/r2-poc-geometry-performance` |
+| Stack | React 18 · TypeScript · Vite 5 · Three.js r169 · Web Worker · Vitest · OpenCascade WASM |
+| Deployment | Static-only (GitHub Pages subpath 대응, `base: './'`, 외부 요청 0건) |
 
 ---
+
+## R2.0.0-poc.2 — Geometry Unification & Simulation Acceleration (this branch)
+
+| 항목 | 결과 |
+| --- | --- |
+| One Geometry | LGP·Reflector·6 Guards 광학면을 CAD B-Rep face에서 유도, 물리 부품은 CAD Kernel 텍셀레이션 메시로 렌더 |
+| Guard Air Gap | LGP 경계 → 내측면. 두께 변경이 광학 경계를 움직이지 않음 (0.25 mm 오차 제거) |
+| BLU 프리셋 | Open LGP / **Entrance Shielded BLU(Demo 기본)** / Edge Wrapped BLU |
+| Fast Solver | 확률 Fresnel + Russian Roulette + 무할당 SceneIndex + LGP slab |
+| Guard ON 500 rays | **107.6 ms** (기존 19.259 s ≈ 179×, 목표 ≤ 1 s) |
+| 정확도 (100k) | Coupling −0.04 % · Guided −0.02 % · Escape +1.12 % · Absorbed +0.14 % (vs Deterministic) |
+| Interactive Detector | Drag Preview → Commit → Exact cache 재계측 / Cache 불완전 시 Full-resolution 자동 (Auto Update 기본 ON) |
+| 검증 | 단위 200/200 · 브라우저 UAT 23/23 · `tsc --noEmit` · `vite build` |
+
+최종 보고서: [`docs/FINAL-REPORT-WO-R2-POC-CORRECTION.md`](docs/FINAL-REPORT-WO-R2-POC-CORRECTION.md) ·
+라이선스: [`docs/THIRD-PARTY-LICENSES.md`](docs/THIRD-PARTY-LICENSES.md) ·
+성능: [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)
+
+---
+
+## R2 CAD PoC — CP1~CP3 (this branch)
+
+- **Part-based CAD model** — LGP · LED Array(+개별 LED instance) · Reflector · 6 Optical Guard ·
+  Imported CAD Part가 독립 Part(`parts[]`, Schema 1.2.0)이며, CAD B-Rep · Rendering Mesh ·
+  Optical Intersection이 하나의 Geometry Revision을 참조합니다. 치수/Transform 변경만 revision을 올리고,
+  광학 속성 변경은 Tessellation을 다시 하지 않습니다.
+- **Native Part B-Rep** — OpenCascade WASM은 CAD 패널을 열 때 Worker에서 지연 로드되고, B-Rep은 커널에
+  유지됩니다(STEP 재생성/재파싱 없음, `STEP write 0`).
+- **Optical Guard** — 6면 Guard ON/OFF, 반사율·확산반사·흡수. Guard ON에서 총 광유출 −45.9 %(2,000 rays 실측),
+  에너지 수지 1e-12 수준. Guard는 기본 OFF.
+- **Impact Position Clipping** — 렌더 Segment는 실제 Impact에서 끝나고 무한 연장은 표시하지 않습니다.
+  Detector 관측·물리 종료는 렌더 클리핑과 분리됩니다.
+- **Interactive Detector** — Viewport Drag/Gizmo/Snap/숫자 입력, Drag 중에는 Trace Cache 재계측으로
+  Heatmap·Profile 즉시 갱신(재추적 없음, 4.9 ms/위치).
+- **Effective Serration** — 평면 입광부 수평각 ×2(60°→120°), 수직각 유지, 광파워 보존. Physical serration
+  CAD Surface와는 동시 적용하지 않습니다.
+
+자세한 실측·제약: [`docs/CAD-CP1-CP3.md`](docs/CAD-CP1-CP3.md) · CP0: [`docs/CAD-CP0-STEP-POC.md`](docs/CAD-CP0-STEP-POC.md)
+
+## R2 CAD PoC — CP4~CP6 (this branch)
+
+- **STEP Part / Assembly Import** — 신규 Part, 기존 Part 교체(ID·Optical Role 유지, Face Mapping 불가 시
+  재지정 요구), Body 단위 Assembly 분리(Solid/Shell). 이름·단위·조립 구조는 STEP 교환문에서 best-effort 복원.
+- **STEP Export** — Selected / 표시 중인 복수 Part / Complete Assembly, AP242 named assembly, B-Rep 기반,
+  Virtual Detector·LED instance template 제외.
+- **Optical Object Assignment** — Body/Face Optical Role, Imported LED Emitter Face(방향·파워), 광학 미할당
+  Body는 임의 n/R 없이 시뮬레이션 제외.
+- **GEISLI Hybrid Intersection** — 분석 Surface + Mesh/BVH 최근접 Impact, Fresnel/TIR/확산반사/흡수/재입사/
+  Detector crossing, Imported LGP 입광면 자동 식별, Physical Surface와 Effective Serration 이중 적용 금지.
+- **`.luminea.zip`** — `project.json` + `assembly.step` + `manifest.json`(Part ID ↔ CAD Body) + custom
+  distributions. STEP 단독 Import와 archive Import 모두 지원.
+- 실측: Native ↔ STEP 왕복 치수 오차 **0 mm**, 결합광 **Δ0 W**, 누설 **Δ1e-5 W**, Guard ON **−59.27 %**,
+  Mixing **22.03 → 4.22 mm**, Detector **4.6 ms/위치**, 브라우저 10k rays Guided **4.092 W**.
+
+자세한 실측·제약: [`docs/CAD-CP4-CP6.md`](docs/CAD-CP4-CP6.md) · 원본 수치
+[`docs/r2-cp4-cp6-acceptance.json`](docs/r2-cp4-cp6-acceptance.json)
 
 ## RC2 highlights
 
@@ -227,5 +283,6 @@ E2E는 `scripts/e2e.py`가 `dist/`를 `test-site/PKPilot0022/`로 복사해 실�
 
 ## License / Credit
 
-© 2026 HD2Lab. LUMINÉA / GEISLI Engine v1.0. Synthetic demo geometry는 개발 검증용이며 실제 제품
-사양이 아닙니다.
+© 2026 HD2Lab. LUMINÉA / GEISLI Engine v2.0. Synthetic demo geometry는 개발 검증용이며 실제 제품
+사양이 아닙니다. 제3자 구성요소(OpenCascade WASM LGPL-2.1-only · three/React MIT)의 고지와 교체 조건은
+[`docs/THIRD-PARTY-LICENSES.md`](docs/THIRD-PARTY-LICENSES.md)를 참조하십시오.

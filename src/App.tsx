@@ -8,6 +8,14 @@ import { StatusBar } from './components/StatusBar';
 import { TraceSetupPanel } from './components/TraceSetupPanel';
 import { computeKpi } from './engine/analysis';
 import { activeLed, cloneProject, createDefaultProject } from './engine/project';
+import { createPart, reconcileParts, setPartFlags } from './engine/parts';
+import { CadExchangeSession } from './engine/cad/cadWorkerClient';
+import { tessellationQuality } from './engine/parts';
+import { applyBluPreset, createDemoProject } from './engine/presets';
+import type { ImportedMeshData } from './engine/cad/imported';
+import { applyStepImport, summarizeApply } from './engine/cad/importFlow';
+import { readProjectArchive, summarizeArchive, writeProjectArchive } from './state/projectZip';
+import { remeasureDetector } from './engine/remeasure';
 import type { ProjectFile } from './engine/project';
 import { defaultSweepConfig } from './engine/sweep';
 import type { SweepConfig, SweepResult } from './engine/sweep';
@@ -53,6 +61,50 @@ const WS_KEY = 'luminea.workspace';
 const LEFT_W_KEY = 'luminea.left-width';
 const DRAWER_W_KEY = 'luminea.drawer-width';
 
+
+/** Triangle soup (+ flat normals) of a CAD Kernel tessellation. */
+function partMeshToImportedData(
+  part: { id: string; geometryRevision: number },
+  mesh: { positions: number[]; indices: number[] },
+): ImportedMeshData | null {
+  if (!mesh.positions.length || !mesh.indices.length) return null;
+  const positions: number[] = [];
+  const normals: number[] = [];
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    const a = mesh.indices[i] * 3;
+    const b = mesh.indices[i + 1] * 3;
+    const c = mesh.indices[i + 2] * 3;
+    const ax = mesh.positions[a];
+    const ay = mesh.positions[a + 1];
+    const az = mesh.positions[a + 2];
+    const bx = mesh.positions[b];
+    const by = mesh.positions[b + 1];
+    const bz = mesh.positions[b + 2];
+    const cx = mesh.positions[c];
+    const cy = mesh.positions[c + 1];
+    const cz = mesh.positions[c + 2];
+    const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+    const e2x = cx - ax, e2y = cy - ay, e2z = cz - az;
+    let nx = e1y * e2z - e1z * e2y;
+    let ny = e1z * e2x - e1x * e2z;
+    let nz = e1x * e2y - e1y * e2x;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len; ny /= len; nz /= len;
+    positions.push(ax, ay, az, bx, by, bz, cx, cy, cz);
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  }
+  return {
+    partId: part.id,
+    revision: part.geometryRevision,
+    positions,
+    normals,
+    faceIds: [],
+    faceInfo: [],
+    sourceHash: 'native-brep',
+    bodyId: `native:${part.id}`,
+  };
+}
+
 const download = (filename: string, content: BlobPart, type: string): void => {
   const blob = new Blob([content], { type });
   const url = URL.createObjectURL(blob);
@@ -64,7 +116,25 @@ const download = (filename: string, content: BlobPart, type: string): void => {
 };
 
 export default function App() {
-  const [project, setProject] = useState<ProjectFile>(() => loadAutosave()?.project ?? createDefaultProject());
+  const [project, setProject] = useState<ProjectFile>(() => {
+    const initial = loadAutosave()?.project ?? createDemoProject();
+    // CP1 — the Part model and the legacy sections are reconciled once on load.
+    reconcileParts(initial);
+    return initial;
+  });
+  // CP3/CP4 — Interactive Detector drag preview (cache re-measurement, no re-trace).
+  const [detectorPreview, setDetectorPreview] = useState<{
+    detectorId: string;
+    position: number;
+    /** true = every ray is in the cache (exact re-measurement), false = subsample. */
+    exact: boolean;
+  } | null>(null);
+  // CP4 §6.2 — after a Drag the exact result refreshes without pressing Run.
+  const [autoUpdate, setAutoUpdate] = useState<boolean>(() => {
+    const stored = localStorage.getItem('luminea.detector-auto-update');
+    return stored == null ? true : stored === '1';
+  });
+  const previewClock = useRef(0);
   const [revision, setRevision] = useState(0);
   const [theme, setTheme] = useState<ThemeName>(() => {
     const stored = localStorage.getItem(THEME_KEY);
@@ -96,6 +166,16 @@ export default function App() {
     return Number.isFinite(stored) && stored >= 260 ? stored : 300;
   });
   const [mobilePanel, setMobilePanel] = useState<'none' | 'left' | 'right'>('none');
+  // R2 CP4/CP5/CP6 — CAD exchange session, imported tessellation cache and the
+  // last STEP report (shown in the drawer / status bar).
+  const cadRef = useRef<CadExchangeSession | null>(null);
+  const meshCache = useRef(new Map<string, ImportedMeshData>());
+  /** CP1 §2.3 — CAD Kernel tessellation of the native Parts (render mesh). */
+  const nativeMeshCache = useRef(new Map<string, ImportedMeshData>());
+  const [nativeMeshTick, setNativeMeshTick] = useState(0);
+  const [cadTick, setCadTick] = useState(0);
+  const [cadBusy, setCadBusy] = useState(false);
+  const [stepReport, setStepReport] = useState<string[]>([]);
   const workbenchRef = useRef<Workbench | null>(null);
   const activeRun = useRef<RunIdentity | null>(null);
   const worker = useEngineWorker();
@@ -105,6 +185,12 @@ export default function App() {
   const traceStatus = resultStatus(traceRecord, project, revision);
   const sweepStatus = resultStatus(sweepRecord, project, revision);
   const kpi = useMemo(() => (result ? computeKpi(result, project) : null), [result, project]);
+  const previewGrid = useMemo(() => {
+    if (!result || !detectorPreview) return null;
+    return remeasureDetector(project, result.measurement, detectorPreview.detectorId, {
+      position: detectorPreview.position,
+    });
+  }, [result, project, detectorPreview]);
   const stale = traceStatus === 'stale';
 
   // --- persistence ---------------------------------------------------------
@@ -130,6 +216,10 @@ export default function App() {
   }, [drawerWidth]);
 
   useEffect(() => {
+    localStorage.setItem('luminea.detector-auto-update', autoUpdate ? '1' : '0');
+  }, [autoUpdate]);
+
+  useEffect(() => {
     const handle = window.setTimeout(() => saveAutosave(project), 700);
     return () => window.clearTimeout(handle);
   }, [project]);
@@ -145,6 +235,9 @@ export default function App() {
     setProject((prev) => {
       const draft = cloneProject(prev);
       fn(draft);
+      // CP1 — single mutation boundary between the Part model and the R1
+      // legacy sections (geometry.lgp / lightSources / reflectors).
+      reconcileParts(draft, prev);
       draft.metadata.modifiedAt = new Date().toISOString();
       return draft;
     });
@@ -178,17 +271,265 @@ export default function App() {
     configHash: configHash(project),
   });
 
+  // --- CAD exchange / imported geometry -------------------------------------
+  const cadSession = useCallback((): CadExchangeSession => {
+    if (!cadRef.current) cadRef.current = new CadExchangeSession();
+    return cadRef.current;
+  }, []);
+
+  useEffect(
+    () => () => {
+      cadRef.current?.dispose();
+      cadRef.current = null;
+    },
+    [],
+  );
+
+  /**
+   * World-space tessellation of every imported Part, fetched from the CAD
+   * worker on demand and cached by (Part, Geometry Revision). A stale mesh is
+   * never reused for a moved/resized Part.
+   */
+  const importedMeshes = useCallback(async (target: ProjectFile): Promise<Record<string, ImportedMeshData | undefined>> => {
+    const importedParts = target.parts.filter(
+      (part) => part.geometrySource === 'imported' && part.enabled && part.opticalRole !== 'non-optical',
+    );
+    if (importedParts.length === 0) return {};
+    const session = cadSession();
+    await session.ensureSources(target);
+    const out: Record<string, ImportedMeshData | undefined> = {};
+    const missing: string[] = [];
+    let fetched = 0;
+    for (const part of importedParts) {
+      const key = `${part.id}:${part.geometryRevision}`;
+      const cached = meshCache.current.get(key);
+      if (cached) {
+        out[part.id] = cached;
+        continue;
+      }
+      const mesh = await session.importedMesh(target, part.id);
+      out[part.id] = mesh ?? undefined;
+      if (mesh) {
+        meshCache.current.set(key, mesh);
+        fetched += 1;
+      } else {
+        missing.push(part.name);
+      }
+    }
+    if (missing.length > 0) {
+      // A replaced Part without geometry must never be simulated silently: the
+      // trace would run without that body.
+      const note = `Imported CAD 메시 없음: ${missing.join(', ')} — CAD Worker에서 STEP 원본을 다시 불러오세요.`;
+      setStepReport((prev) => [...prev.filter((line) => !line.startsWith('Imported CAD 메시 없음')), note]);
+      setMessage(note);
+    }
+    if (fetched > 0) setCadTick((t) => t + 1);
+    return out;
+  }, [cadSession]);
+
+  /**
+   * CP1 §2.3 — every physical Part is rendered from its CAD Kernel tessellation.
+   * The B-Rep is built (or reused) per Part Revision and tessellated with the
+   * project's Tessellation Quality; a material-only change never re-tessellates.
+   */
+  const fetchNativeMeshes = useCallback(async (target: ProjectFile): Promise<number> => {
+    const quality = tessellationQuality(target);
+    const parts = target.parts.filter(
+      (part) =>
+        part.geometrySource === 'native' &&
+        part.native &&
+        part.visible &&
+        part.kind !== 'led-array' &&
+        part.kind !== 'imported',
+    );
+    if (parts.length === 0) return 0;
+    const session = cadSession();
+    try {
+      await session.sync(target);
+      let added = 0;
+      for (const part of parts) {
+        const key = `${part.id}:${part.geometryRevision}:${quality.preset}:${quality.linearDeflectionMm}`;
+        if (nativeMeshCache.current.has(key)) continue;
+        const mesh = await session.mesh(part.id, quality);
+        const data = partMeshToImportedData(part, mesh);
+        if (data) {
+          nativeMeshCache.current.set(key, data);
+          added += 1;
+        }
+      }
+      if (added > 0) setNativeMeshTick((t) => t + 1);
+      return added;
+    } catch (err) {
+      setStepReport((prev) => [
+        ...prev.filter((line) => !line.startsWith('CAD Kernel 메시')),
+        `CAD Kernel 메시 생성 실패: ${(err as Error).message} — Viewport는 B-Rep 해석적 대체 형상으로 표시됩니다.`,
+      ]);
+      return 0;
+    }
+  }, [cadSession]);
+
+  // Tessellate the native assembly shortly after load / a geometry change.
+  useEffect(() => {
+    if (workspace !== 'design' && workspace !== 'trace') return;
+    const handle = window.setTimeout(() => {
+      void fetchNativeMeshes(project);
+    }, 900);
+    return () => window.clearTimeout(handle);
+  }, [project, revision, workspace, fetchNativeMeshes]);
+
+  const nativeMeshSnapshot = useMemo(() => {
+    const quality = tessellationQuality(project);
+    const out: Record<string, ImportedMeshData | undefined> = {};
+    for (const part of project.parts) {
+      out[part.id] = nativeMeshCache.current.get(
+        `${part.id}:${part.geometryRevision}:${quality.preset}:${quality.linearDeflectionMm}`,
+      );
+    }
+    return out;
+    // nativeMeshTick refreshes the snapshot when a new tessellation arrives.
+  }, [project.parts, project.tessellation, nativeMeshTick]);
+
+  const applyNextProject = useCallback((next: ProjectFile, before: ProjectFile) => {
+    reconcileParts(next, before);
+    setProject(next);
+    setRevision((r) => r + 1);
+    setSweepConfigState(defaultSweepConfig(next));
+  }, []);
+
+  const importStepFile = useCallback(
+    async (file: File, mode: 'new-part' | 'replace', partId?: string) => {
+      setCadBusy(true);
+      setStepReport([`${file.name} 처리 중… (CAD Worker)`]);
+      try {
+        const text = await file.text();
+        const session = cadSession();
+        const result = await session.importStep(text, file.name);
+        const next = cloneProject(project);
+        const report = applyStepImport(next, result, text, {
+          mode,
+          targetPartId: partId,
+          fileName: file.name,
+          allBodies: true,
+        } as never);
+        if (!report.ok) {
+          setStepReport(report.warnings);
+          setMessage(report.warnings[report.warnings.length - 1] ?? 'STEP Import 실패');
+          return;
+        }
+        applyNextProject(next, project);
+        meshCache.current.clear();
+        setStepReport([...report.changes, ...report.warnings]);
+        setMessage(`${file.name} · ${summarizeApply(report)}${report.warnings.length ? ` · 경고 ${report.warnings.length}` : ''}`);
+      } catch (err) {
+        setStepReport([`STEP Import 오류: ${(err as Error).message}`]);
+        setMessage(`STEP Import 오류: ${(err as Error).message}`);
+      } finally {
+        setCadBusy(false);
+      }
+    },
+    [applyNextProject, cadSession, project],
+  );
+
+  const exportStep = useCallback(
+    async (partIds: string[] | null, mode: 'selected' | 'assembly') => {
+      setCadBusy(true);
+      try {
+        const result = await cadSession().exportStep(project, partIds, mode);
+        if (!result.ok) {
+          setMessage(result.warnings[result.warnings.length - 1] ?? 'STEP Export 실패');
+          return;
+        }
+        download(
+          `${project.metadata.name.replace(/[^A-Za-z0-9._-]+/g, '_')}-${mode === 'assembly' ? 'assembly' : 'part'}.step`,
+          result.text,
+          'application/step',
+        );
+        setMessage(
+          `STEP ${mode === 'assembly' ? 'Assembly' : 'Part'} Export · ${result.schema} · ${(
+            result.bytes / 1024
+          ).toFixed(0)} kB · Part ${result.parts.length}${
+            result.excluded.length ? ` · 제외 ${result.excluded.length}` : ''
+          }`,
+        );
+        if (result.warnings.length) setStepReport(result.warnings);
+      } catch (err) {
+        setMessage(`STEP Export 오류: ${(err as Error).message}`);
+      } finally {
+        setCadBusy(false);
+      }
+    },
+    [cadSession, project],
+  );
+
+  const exportArchive = useCallback(async () => {
+    setCadBusy(true);
+    try {
+      let assemblyStep: string | null = null;
+      try {
+        const exported = await cadSession().exportStep(project, null, 'assembly');
+        assemblyStep = exported.ok ? exported.text : null;
+        if (!exported.ok) setStepReport(exported.warnings);
+      } catch (err) {
+        setStepReport([`Assembly STEP을 만들지 못했습니다: ${(err as Error).message}`]);
+      }
+      const archive = writeProjectArchive({
+        project,
+        assemblyStep,
+        customDistributions:
+          project.lightSources[0]?.distribution.kind === 'custom'
+            ? [{ name: 'led-distribution.csv', csv: distributionCsv(project) }]
+            : [],
+      });
+      download(
+        `${project.metadata.name.replace(/[^A-Za-z0-9._-]+/g, '_')}.luminea.zip`,
+        archive.bytes,
+        'application/zip',
+      );
+      setMessage(summarizeArchive(archive.manifest, archive.bytes.length));
+    } finally {
+      setCadBusy(false);
+    }
+  }, [cadSession, project]);
+
+  const importArchive = useCallback(
+    async (file: File) => {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        const result = await readProjectArchive(bytes);
+        if (!result.valid) {
+          setMessage(`프로젝트 아카이브 검증 실패: ${result.errors[0]}`);
+          setStepReport(result.errors);
+          return;
+        }
+        applyNextProject(result.project, project);
+        meshCache.current.clear();
+        setTraceRecord(null);
+        setSweepRecord(null);
+        setRaySelection(null);
+        setObjectSelection(null);
+        setStepReport(result.warnings);
+        setMessage(`${file.name} · ${summarizeArchive(result.manifest, bytes.length)}`);
+      } catch (err) {
+        setMessage(`아카이브 불러오기 실패: ${(err as Error).message}`);
+      }
+    },
+    [applyNextProject, project],
+  );
+
   // --- run orchestration ---------------------------------------------------
   const runTrace = useCallback(
-    async (target: RayMode) => {
+    async (target: RayMode, projectOverride?: ProjectFile) => {
+      const activeProject = projectOverride ?? project;
       const identity = identityFor(nextRunId());
       activeRun.current = identity;
       try {
+        const meshes = await importedMeshes(activeProject);
         if (target === 'distribution') {
           const job = await worker.actions.runDistribution(
-            project,
-            { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
+            activeProject,
+            { rayCount: activeProject.simulation.rayCount, seed: activeProject.simulation.randomSeed },
             identity,
+            meshes,
           );
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
@@ -199,6 +540,7 @@ export default function App() {
           });
           setPaths([]);
           setRaySelection(null);
+          setDetectorPreview(null);
           setMessage(
             job.cancelled
               ? `취소됨 · ${job.result.summary.rays.toLocaleString()} rays 완료`
@@ -207,7 +549,7 @@ export default function App() {
                 )} ms`,
           );
         } else if (target === 'single') {
-          const job = await worker.actions.runSingle(project, single, identity);
+          const job = await worker.actions.runSingle(activeProject, single, identity, meshes);
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
             identity,
@@ -222,7 +564,7 @@ export default function App() {
             path ? `Ray #${path.id} · ${RAY_CLASSIFICATION_LABEL[path.classification]}` : '광선 없음',
           );
         } else {
-          const job = await worker.actions.runFan(project, fan, identity);
+          const job = await worker.actions.runFan(activeProject, fan, identity, meshes);
           if (activeRun.current?.runId !== identity.runId) return;
           setTraceRecord({
             identity,
@@ -246,14 +588,15 @@ export default function App() {
         }
       }
     },
-    [project, single, fan, revision, worker.actions, traceRecord],
+    [project, single, fan, revision, worker.actions, traceRecord, importedMeshes],
   );
 
   const runSweepNow = useCallback(async () => {
     const identity = identityFor(nextRunId());
     activeRun.current = identity;
     try {
-      const job = await worker.actions.runSweep(project, sweepConfig, identity);
+      const meshes = await importedMeshes(project);
+      const job = await worker.actions.runSweep(project, sweepConfig, identity, meshes);
       if (activeRun.current?.runId !== identity.runId) return;
       setSweepRecord({
         identity,
@@ -271,7 +614,7 @@ export default function App() {
     } catch (err) {
       setMessage((err as Error).message);
     }
-  }, [project, sweepConfig, revision, worker.actions]);
+  }, [project, sweepConfig, revision, worker.actions, importedMeshes]);
 
   // Fit the camera once on first paint so the model fills the viewport.
   useEffect(() => {
@@ -312,6 +655,8 @@ export default function App() {
       if (pick.object && workspace === 'design') {
         if (pick.object.startsWith('detector:')) {
           setObjectSelection({ kind: 'detector', detectorId: pick.object.split(':')[1] });
+        } else if (pick.object.startsWith('part:')) {
+          setObjectSelection({ kind: 'part', partId: pick.object.slice('part:'.length) });
         } else {
           const kind =
             pick.object === 'lgp'
@@ -345,6 +690,8 @@ export default function App() {
             project,
             { rayCount: project.simulation.rayCount, seed: project.simulation.randomSeed },
             pick.rayIndex,
+            undefined,
+            await importedMeshes(project),
           );
           const path = job.paths[0];
           if (!path) return;
@@ -368,7 +715,66 @@ export default function App() {
         origin: mode,
       });
     },
-    [workspace, mode, project, paths, result, worker.actions, findSegmentIndex],
+    [workspace, mode, project, paths, result, worker.actions, findSegmentIndex, importedMeshes],
+  );
+
+  // --- CP3/CP4 interactive detector -----------------------------------------
+  /**
+   * Drag lifecycle (§6.2):
+   *   move   → cached heatmap/profile preview, throttled to ~60 ms
+   *   commit → detector position committed; the exact cache measurement replaces
+   *            the preview when the cache covers every ray, otherwise a
+   *            full-resolution Worker run starts automatically when Auto Update
+   *            is ON (latest request wins, the previous run is cancelled).
+   */
+  const cacheCoverage = (): { rays: number; total: number; ratio: number } => {
+    const m = result?.measurement;
+    if (!m || m.totalRays === 0) return { rays: 0, total: 0, ratio: 0 };
+    return { rays: m.rays, total: m.totalRays, ratio: m.rays / m.totalRays };
+  };
+
+  const handleDetectorDrag = useCallback(
+    (detectorId: string, position: number, commit: boolean) => {
+      const coverage = cacheCoverage();
+      if (!commit) {
+        const now = performance.now();
+        if (now - previewClock.current < 60) return;
+        previewClock.current = now;
+        setDetectorPreview({ detectorId, position, exact: coverage.ratio >= 0.999 });
+        return;
+      }
+      previewClock.current = performance.now();
+      const committed = cloneProject(project);
+      const committedDetector = committed.detectors.find((d) => d.id === detectorId);
+      if (committedDetector) {
+        committedDetector.position = Math.round(position * 1000) / 1000;
+        committedDetector.autoPosition = false;
+      }
+      reconcileParts(committed, project);
+      setProject(committed);
+      setRevision((r) => r + 1);
+      if (coverage.ratio >= 0.999 && coverage.total > 0) {
+        // Every traced ray is in the cache → the re-measurement IS exact.
+        setDetectorPreview({ detectorId, position, exact: true });
+        setMessage(
+          `Detector → ${position.toFixed(2)} mm · Exact cache 재계측 (${coverage.rays.toLocaleString()}/${coverage.total.toLocaleString()} rays)`,
+        );
+        return;
+      }
+      setDetectorPreview({ detectorId, position, exact: false });
+      if (autoUpdate) {
+        setMessage(
+          `Detector → ${position.toFixed(2)} mm · Cache ${Math.round(coverage.ratio * 100)}% (Preview) — Full-resolution 자동 재해석 시작`,
+        );
+        // Latest Request Wins: the worker cancels the superseded job.
+        void runTrace('distribution', committed);
+      } else {
+        setMessage(
+          `Detector → ${position.toFixed(2)} mm · Preview (cache ${Math.round(coverage.ratio * 100)}%) — Auto Update OFF, Run으로 전체 해석`,
+        );
+      }
+    },
+    [project, autoUpdate, result, runTrace],
   );
 
   // --- exports -------------------------------------------------------------
@@ -519,6 +925,25 @@ export default function App() {
     setMessage('기본 데모 프로젝트로 초기화했습니다.');
   }, []);
 
+  const importedMeshSnapshot = useMemo(
+    () => Object.fromEntries(meshCache.current.entries()),
+    // Rebuilt when a new tessellation is cached (cadTick).
+    [cadTick],
+  );
+
+  const selectedCadFaces = useMemo(
+    () =>
+      objectSelection?.kind === 'part' && objectSelection.partId
+        ? meshCache.current.get(
+            `${objectSelection.partId}:${
+              project.parts.find((p) => p.id === objectSelection.partId)?.geometryRevision ?? 0
+            }`,
+          )?.faceInfo ?? []
+        : [],
+    // cadTick refreshes the face list when the worker returns a new tessellation.
+    [cadTick, objectSelection, project.parts],
+  );
+
   const showDrawer = workspace === 'design' && objectSelection != null;
   const showInspector = workspace === 'trace' && raySelection != null;
   const hasRight = showDrawer || showInspector;
@@ -550,6 +975,9 @@ export default function App() {
         onResetProject={resetProject}
         onImportProject={importProject}
         onExportProject={exportProject}
+        onExportArchive={exportArchive}
+        onImportArchive={(file) => void importArchive(file)}
+        onExportAssemblyStep={() => void exportStep(null, 'assembly')}
         onExportPng={exportPng}
         onExportCsv={exportKpi}
         onExportDistribution={exportDistribution}
@@ -584,6 +1012,32 @@ export default function App() {
                   }
                 }}
                 onNavigate={() => setMobilePanel('none')}
+                onCreatePart={() => {
+                  update((p) => void createPart(p));
+                  setMessage('새 CAD Part를 추가했습니다 — Property Drawer에서 치수와 광학 속성을 지정하세요.');
+                }}
+                onTogglePart={(partId, enabled) => {
+                  update((p) => setPartFlags(p, partId, { enabled }));
+                  setMessage(`Part ${partId} Optical ${enabled ? 'ON' : 'OFF'} — 재해석이 필요합니다.`);
+                }}
+                onToggleVisibility={(partId, visible) => {
+                  update((p) => setPartFlags(p, partId, { visible }));
+                  setMessage(`Part ${partId} Viewport ${visible ? '표시' : '숨김'} (광학 계산과 독립)`);
+                }}
+                onApplyPreset={(id) => {
+                  const before = project;
+                  const next = cloneProject(project);
+                  const report = applyBluPreset(next, id);
+                  reconcileParts(next, before);
+                  setProject(next);
+                  setRevision((r) => r + 1);
+                  setSweepConfigState(defaultSweepConfig(next));
+                  setTraceRecord(null);
+                  setDetectorPreview(null);
+                  setMessage(
+                    `BLU 구조 프리셋: ${report.preset.name}${report.warnings.length ? ` · 경고 ${report.warnings.length}` : ''}`,
+                  );
+                }}
               />
             ) : (
               <TraceSetupPanel
@@ -633,7 +1087,12 @@ export default function App() {
               onPick={(pick) => void handlePick(pick)}
               onInstance={(instance) => {
                 workbenchRef.current = instance;
+                // UAT harness hook (real mouse Drag on a detector plane, UAT-05).
+                (window as unknown as { __lumineaWorkbench?: Workbench | null }).__lumineaWorkbench = instance;
               }}
+              onDetectorDrag={handleDetectorDrag}
+              importedMeshes={importedMeshSnapshot}
+              nativeMeshes={nativeMeshSnapshot}
               status={status}
             />
             {workspace === 'trace' && (
@@ -670,6 +1129,15 @@ export default function App() {
               onMessage={setMessage}
               onExportDetector={exportDetectorMap}
               onExportKpi={exportKpi}
+              previewGrid={previewGrid}
+              previewPosition={detectorPreview?.position ?? null}
+              onClearPreview={() => setDetectorPreview(null)}
+              autoUpdate={autoUpdate}
+              onAutoUpdate={setAutoUpdate}
+              cacheRays={result?.measurement.rays ?? 0}
+              cacheTotalRays={result?.measurement.totalRays ?? 0}
+              previewExact={detectorPreview?.exact ?? null}
+              resultRevision={traceRecord?.identity.projectRevision ?? null}
             />
           )}
 
@@ -726,6 +1194,15 @@ export default function App() {
                 onClose={() => setObjectSelection(null)}
                 onSelect={setObjectSelection}
                 onMessage={setMessage}
+                cadFaces={selectedCadFaces}
+                exchangeNotes={stepReport}
+                stepBusy={cadBusy}
+                onStepImport={(file: File, mode: 'new-part' | 'replace', partId?: string) =>
+                  void importStepFile(file, mode, partId)
+                }
+                onStepExport={(partIds: string[] | null, mode: 'selected' | 'assembly') =>
+                  void exportStep(partIds, mode)
+                }
               />
             )}
             {showInspector && raySelection && (

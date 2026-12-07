@@ -28,6 +28,20 @@ interface AnalysisWorkspaceProps {
   onMessage: (text: string) => void;
   onExportDetector: () => void;
   onExportKpi: () => void;
+  /** CP3 — cache re-measurement of a dragged detector (no re-trace). */
+  previewGrid?: DetectorGrid | null;
+  previewPosition?: number | null;
+  onClearPreview?: () => void;
+  /** CP4 §6.2 — full-resolution automatic update after a Drag. */
+  autoUpdate?: boolean;
+  onAutoUpdate?: (value: boolean) => void;
+  /** CP4 §6.3 — cache coverage of the current result. */
+  cacheRays?: number;
+  cacheTotalRays?: number;
+  /** CP3 — true when the preview is an exact re-measurement of every ray. */
+  previewExact?: boolean | null;
+  /** Project revision the shown result belongs to. */
+  resultRevision?: number | null;
 }
 
 const pct = (v: number | null | undefined, digits = 2): string =>
@@ -95,17 +109,29 @@ export function AnalysisWorkspace({
   update,
   onExportDetector,
   onExportKpi,
+  previewGrid = null,
+  previewPosition = null,
+  onClearPreview,
+  autoUpdate = true,
+  onAutoUpdate,
+  cacheRays = 0,
+  cacheTotalRays = 0,
+  previewExact = null,
+  resultRevision = null,
 }: AnalysisWorkspaceProps) {
   const [contextOpen, setContextOpen] = useState(true);
   const [detailsOpen, setDetailsOpen] = useState(false);
 
   const detection = result?.detection ?? null;
   const grids = detection?.detectors ?? [];
-  const grid: DetectorGrid | null =
+  const liveGrid: DetectorGrid | null =
     grids.find((g) => g.id === selectedDetectorId) ??
     grids.find((g) => g.id === 'det-primary') ??
     grids[0] ??
     null;
+  const grid: DetectorGrid | null = previewGrid ?? liveGrid;
+  const optical = result?.energy.optical ?? null;
+  const previewing = previewGrid != null;
 
   const series = useMemo(() => (detection ? xScanSeries(detection, project) : []), [detection, project]);
   const pitch = useMemo(() => (grid ? profileAlongU(grid) : null), [grid]);
@@ -323,13 +349,91 @@ export function AnalysisWorkspace({
                 </div>
               </div>
             </div>
+            <div className="context-grid detector-lifecycle" data-testid="detector-lifecycle">
+              <div className="field-grid">
+                <Field label="Cache coverage">
+                  <div className="readout" data-testid="detector-coverage">
+                    {cacheTotalRays > 0
+                      ? `${cacheRays.toLocaleString()} / ${cacheTotalRays.toLocaleString()} rays · ${((cacheRays / cacheTotalRays) * 100).toFixed(1)} %`
+                      : '결과 없음'}
+                  </div>
+                </Field>
+                <Field label="Result">
+                  <div className="readout">
+                    {previewing
+                      ? previewExact
+                        ? 'Exact (cache re-measurement)'
+                        : 'Preview (subsampled cache)'
+                      : resultStatus === 'stale'
+                        ? 'Stale — 재해석 필요'
+                        : resultStatus === 'current'
+                          ? 'Current (full run)'
+                          : '—'}
+                  </div>
+                </Field>
+              </div>
+              <div className="field-grid">
+                <Field label="Detector position" unit="mm">
+                  <div className="readout" data-testid="detector-position-readout">
+                    {(previewPosition ?? grid?.position ?? 0).toFixed(3)}
+                  </div>
+                </Field>
+                <Field label="Project revision">
+                  <div className="readout">{resultRevision != null ? `#${resultRevision}` : '—'}</div>
+                </Field>
+              </div>
+              {onAutoUpdate && (
+                <Toggle
+                  label="Auto Update (Drag 후 Full-resolution 자동)"
+                  checked={autoUpdate}
+                  onChange={onAutoUpdate}
+                />
+              )}
+            </div>
+            {previewing && (
+              <div
+                className={`preview-banner ${previewExact ? 'exact' : ''}`}
+                role="status"
+                data-testid="detector-preview-banner"
+              >
+                <strong>{previewExact ? 'Exact cache' : 'Cache preview'}</strong> · Detector X{' '}
+                {previewPosition?.toFixed(2) ?? grid?.position.toFixed(2)} mm —{' '}
+                {previewExact
+                  ? '전체 광선이 Cache에 있어 재추적 없이 정확히 재계측했습니다.'
+                  : 'Subsample Cache로 재계측했습니다. Full-resolution 결과는 Auto Update/Run으로 갱신됩니다.'}
+                {onClearPreview && (
+                  <button type="button" className="ghost-btn tiny" onClick={onClearPreview}>
+                    Live 결과로 복귀
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mini-note">
-              Detector 위치를 옮기면 기존 결과는 Stale이 되며 재해석이 필요합니다. Source / Classification
-              필터 변경도 같은 이유로 재해석이 필요합니다.
+              Detector 면을 Viewport에서 Drag하면 Cache 기반 Preview가 즉시 갱신되고, 놓는 순간 위치가 Commit됩니다.
+              Auto Update가 켜져 있으면 Cache가 불완전할 때 Whole-resolution 재해석이 자동 시작됩니다(Run 버튼은
+              그대로 사용 가능).
             </div>
           </div>
         )}
       </div>
+
+      {optical && (
+        <div className="card optical-accounting" data-testid="optical-accounting">
+          <div className="card-head">
+            <span>Optical Accounting — Guard 적용 결과</span>
+            <em>누설 감소만으로 효율 개선을 선언하지 않습니다 (§4.5)</em>
+          </div>
+          <div className="accounting-grid">
+            <span>Guard Incident</span><strong>{power(optical.guardIncident)}</strong>
+            <span>Guard Reflected</span><strong>{power(optical.guardReflected)}</strong>
+            <span>Guard Absorbed</span><strong>{power(optical.guardAbsorbed)}</strong>
+            <span>Re-entry</span><strong>{power(optical.reEntry)}</strong>
+            <span>Guided</span><strong>{power(optical.guided)}</strong>
+            <span>Final Escape</span><strong>{power(optical.finalEscape)}</strong>
+            <span>Unresolved / Residual</span><strong>{power(optical.residual)}</strong>
+          </div>
+        </div>
+      )}
 
       <div className="analysis-grid">
         <div className="chart-cell">

@@ -93,6 +93,11 @@ export interface ToolbarProps {
   onResetProject: () => void;
   onImportProject: (text: string, fileName: string) => void;
   onExportProject: () => void;
+  /** R2 CP6 — `.luminea.zip` archive (project + assembly.step + manifest). */
+  onExportArchive: () => void;
+  onImportArchive: (file: File) => void;
+  /** R2 CP4 — complete Assembly STEP export. */
+  onExportAssemblyStep: () => void;
   onExportPng: () => void;
   onExportCsv: () => void;
   onExportDistribution: () => void;
@@ -125,6 +130,9 @@ export function Toolbar({
   onResetProject,
   onImportProject,
   onExportProject,
+  onExportArchive,
+  onImportArchive,
+  onExportAssemblyStep,
   onExportPng,
   onExportCsv,
   onExportDistribution,
@@ -136,6 +144,7 @@ export function Toolbar({
   stale,
 }: ToolbarProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const archiveRef = useRef<HTMLInputElement>(null);
 
   return (
     <header className="topbar">
@@ -146,7 +155,7 @@ export function Toolbar({
         </span>
         <div className="brand-text">
           <span className="brand-name">LUMINÉA</span>
-          <span className="brand-sub">GEISLI Engine v1.0</span>
+          <span className="brand-sub">GEISLI Engine v2.0</span>
         </div>
       </div>
 
@@ -179,6 +188,8 @@ export function Toolbar({
             { label: '기본 데모 프로젝트로 초기화', onSelect: onResetProject },
             { label: '프로젝트 JSON 불러오기…', onSelect: () => fileRef.current?.click() },
             { label: '프로젝트 JSON 저장', onSelect: onExportProject },
+            { label: '프로젝트 .luminea.zip 저장', onSelect: onExportArchive },
+            { label: '.luminea.zip 불러오기…', onSelect: () => archiveRef.current?.click() },
             { label: '', separator: true, onSelect: () => undefined },
             { label: '로컬에 저장 (브라우저)', onSelect: onSaveLocal },
             { label: '최근 로컬 저장본 복원', onSelect: onRestoreLocal },
@@ -196,6 +207,8 @@ export function Toolbar({
             { label: 'KPI · 광선 분류 CSV', onSelect: onExportCsv },
             { label: 'Detector Map CSV', onSelect: onExportDetector },
             { label: 'LED Distribution CSV', onSelect: onExportDistribution },
+            { label: '', separator: true, onSelect: () => undefined },
+            { label: 'Assembly STEP (전체)', onSelect: onExportAssemblyStep },
           ]}
         />
 
@@ -245,6 +258,18 @@ export function Toolbar({
             if (!file) return;
             const text = await file.text();
             onImportProject(text, file.name);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={archiveRef}
+          type="file"
+          accept=".zip,.luminea.zip,application/zip"
+          className="hidden-file"
+          data-testid="archive-file-input"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImportArchive(file);
             e.target.value = '';
           }}
         />

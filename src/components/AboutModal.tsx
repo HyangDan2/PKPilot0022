@@ -11,6 +11,7 @@ const PHYSICS = [
   'Total Internal Reflection · Specular / Lambertian reflection',
   'Beer–Lambert 체적 흡수 · 에너지 보존 회계 (종료·잔여 광속 포함)',
   'Non-invasive Virtual Detector 4종 · Optical Analysis Workbench · 1D/2D Parameter Sweep',
+  'R2 — CAD B-Rep 단일 기하 · Hybrid Mesh/BVH · Fast Monte Carlo (Russian Roulette) · Interactive Detector',
 ];
 
 export function AboutModal({ open, onClose }: AboutModalProps) {
@@ -43,8 +44,8 @@ export function AboutModal({ open, onClose }: AboutModalProps) {
         </div>
 
         <div className="about-badges">
-          <span className="badge-engine">GEISLI Engine v1.0</span>
-          <span className="badge-plain">R1.0.0-rc.1 · P0–P6</span>
+          <span className="badge-engine">GEISLI Engine v2.0</span>
+          <span className="badge-plain">R2.0.0-poc.2 · WO-R2-POC-CORRECTION</span>
           <span className="badge-plain">Static · Zero Backend</span>
         </div>
 
@@ -73,6 +74,13 @@ export function AboutModal({ open, onClose }: AboutModalProps) {
               <li>dx = cosφ·cosθ, dy = cosφ·sinθ, dz = sinφ</li>
             </ul>
           </div>
+        </div>
+
+        <div className="about-note">
+          <strong>Third-party License</strong> — OpenCascade WASM: replicad-opencascadejs 1.2.1
+          (LGPL-2.1-only, 별도 정적 자산으로 배포·교체 가능) · three 0.169.0 (MIT) · React 18.3.1 (MIT).
+          대응 소스 제공 및 재배포 조건은 <code>docs/THIRD-PARTY-LICENSES.md</code>에 정리되어 있으며, 대응 소스
+          호스팅은 아직 확인되지 않았습니다(UNVERIFIED).
         </div>
 
         <div className="about-note">

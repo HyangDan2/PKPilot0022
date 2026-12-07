@@ -1,0 +1,377 @@
+{
+  "order": "WO-R2-POC-CAD Rev.1 — CP4~CP6 §15 Mandatory PoC Acceptance",
+  "generatedAt": "2026-12-03T06:07:34.699Z",
+  "kernel": "replicad-opencascadejs 1.2.1 (OpenCascade WASM)",
+  "rays": 2000,
+  "steps": {
+    "1-native-assembly": {
+      "parts": 14,
+      "lgp": {
+        "length": 30,
+        "width": 30,
+        "thickness": 1.5
+      },
+      "ledParts": 5,
+      "reflector": {
+        "x": 30,
+        "y": 30,
+        "z": 0.05
+      },
+      "guards": [
+        "Upper Guard OFF 30×30×0.5",
+        "Lower Guard OFF 30×30×0.5",
+        "Rear Guard OFF 0.5×30×1.5",
+        "End Guard OFF 0.5×30×1.5",
+        "Left Guard OFF 30×0.5×1.5",
+        "Right Guard OFF 30×0.5×1.5"
+      ]
+    },
+    "1-native-trace": {
+      "rays": 2000,
+      "segments": 59778,
+      "ms": 301.9,
+      "coupledW": 4.366177,
+      "entranceTransmittedCumulativeW": 4.366177,
+      "entranceFirstEntryW": 4.366177,
+      "topLeakageW": 0.014303,
+      "bottomLeakageW": 0,
+      "sideLeakageW": 4.904358,
+      "totalLeakageW": 4.918661,
+      "absorbedW": 0.080268,
+      "residualW": 0.001072,
+      "balanceRel": 1.4210854715201772e-14
+    },
+    "2-assembly-export": {
+      "ok": true,
+      "schema": "AP242",
+      "bytes": 203334,
+      "parts": 13,
+      "excluded": [
+        {
+          "partId": "part-led-array",
+          "name": "LED Array",
+          "reason": "LED instance template (geometry is carried by the LED Parts)"
+        }
+      ],
+      "ms": 275
+    },
+    "3-step-reimport": {
+      "bodies": 13,
+      "roots": 13,
+      "products": 13,
+      "unit": "mm",
+      "schema": "AP242",
+      "facesTotal": 78,
+      "trianglesTotal": 156,
+      "maxDimensionErrorMm": 0,
+      "dimErrors": [
+        {
+          "name": "LGP",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "LED 1",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "LED 2",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "LED 3",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "LED 4",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "LED 5",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "Reflector",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "Upper Guard",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "Lower Guard",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "Rear Guard",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "End Guard",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "Left Guard",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        },
+        {
+          "name": "Right Guard",
+          "dx": 0,
+          "dy": 0,
+          "dz": 0
+        }
+      ],
+      "ms": {
+        "total": 676,
+        "hash": 56,
+        "read": 267,
+        "split": 208,
+        "mesh": 93
+      },
+      "warnings": []
+    },
+    "4-optical-role": {
+      "importedBodies": 13,
+      "importedPartsReplaced": 2,
+      "assignedRoles": [
+        "part-lgp:dielectric",
+        "part-reflector:reflector"
+      ],
+      "assigned": 2,
+      "note": "Face Mapping is unavailable after a native→STEP replacement: per-Face roles were cleared, not inherited."
+    },
+    "4-hybrid-scene": {
+      "bodies": [
+        "part-lgp role=dielectric tris=12 bvh=3 nodes/0.19ms",
+        "part-reflector role=reflector tris=12 bvh=3 nodes/0.13ms"
+      ],
+      "excluded": []
+    },
+    "5-roundtrip-trace": {
+      "rays": 2000,
+      "segments": 59552,
+      "ms": 984.5,
+      "coupledW": 4.366177,
+      "entranceTransmittedCumulativeW": 4.366177,
+      "entranceFirstEntryW": 4.366177,
+      "topLeakageW": 0.009757,
+      "bottomLeakageW": 0,
+      "sideLeakageW": 4.908913,
+      "totalLeakageW": 4.918671,
+      "absorbedW": 0.08035,
+      "residualW": 0.00098,
+      "balanceRel": 1.5099033134901883e-14
+    },
+    "6-native-vs-roundtrip": {
+      "dimensionMaxErrorMm": 0,
+      "coupledDeltaW": 0,
+      "coupledDeltaPct": 0,
+      "leakageDeltaW": 0.00001,
+      "absorbedDeltaW": 0.000082,
+      "entranceTransmittedDeltaW": 0,
+      "roundTripBalanceRel": 1.5099033134901883e-14
+    },
+    "7-external-lgp-replace": {
+      "ok": true,
+      "source": "external-lgp.step (40 × 30 × 2 mm box, independent of the native model)",
+      "geometryLgp": {
+        "length": 40,
+        "width": 30,
+        "thickness": 2
+      },
+      "changes": [
+        "LGP 치수 변경: 30×30×1.5 mm → 40×30×2 mm",
+        "좌표계: LGP 캐비티 프레임으로 정규화 (입광면 X = 0, 중심 Z = 0)",
+        "형상 출처: Native → STEP Open CASCADE STEP translator 8.0 14 (6 faces)",
+        "Face Mapping 보존 불가 — Face별 Optical Role을 재지정해야 합니다 (자동 승계하지 않음)"
+      ],
+      "faces": 6,
+      "triangles": 12
+    },
+    "8-external-lgp-trace": {
+      "rays": 2000,
+      "ms": 398.7,
+      "coupledW": 4.366177,
+      "entranceTransmittedCumulativeW": 4.366177,
+      "entranceFirstEntryW": 4.366177,
+      "topLeakageW": 0.076944,
+      "bottomLeakageW": 0.000305,
+      "sideLeakageW": 4.839506,
+      "totalLeakageW": 4.916755,
+      "absorbedW": 0.081831,
+      "residualW": 0.001414,
+      "balanceRel": 1.580957587066197e-14,
+      "vsNativeCoupledDeltaPct": 0,
+      "lgpEntrance": "LGP entrance face detected from the −X B-Rep face of the imported body"
+    },
+    "9-guard-on-off-imported": {
+      "rays": 500,
+      "guardParts": 6,
+      "guardOff": {
+        "coupledW": 4.431565,
+        "entranceTransmittedCumulativeW": 4.431565,
+        "entranceFirstEntryW": 4.431565,
+        "topLeakageW": 0.019502,
+        "bottomLeakageW": 0,
+        "sideLeakageW": 4.898644,
+        "totalLeakageW": 4.918146,
+        "absorbedW": 0.080905,
+        "residualW": 0.00095,
+        "balanceRel": -1.1191048088221716e-14
+      },
+      "guardOn": {
+        "coupledW": 4.438471,
+        "entranceTransmittedCumulativeW": 8.472693,
+        "entranceFirstEntryW": 4.438471,
+        "topLeakageW": 0.006357,
+        "bottomLeakageW": 0.001696,
+        "sideLeakageW": 1.994946,
+        "totalLeakageW": 2.003,
+        "absorbedW": 2.699233,
+        "residualW": 0.260759,
+        "balanceRel": -1.2789769243681963e-14
+      },
+      "totalLeakageChangePct": -59.27,
+      "guardHitEnergy": {
+        "incident": 16.079755363216183,
+        "absorbed": 2.4119633044824256,
+        "reflected": 13.667792058733726
+      },
+      "ms": {
+        "off": 67.4,
+        "on": 19259
+      },
+      "note": "A Guard Part B-Rep is a 0.5 mm wall centred on the CP2 optical plane; a STEP round-trip therefore puts its inner face 0.25 mm closer to the cavity (reported, not corrected)."
+    },
+    "10-serration-imported-lgp": {
+      "equivalentModelActive": true,
+      "reason": null,
+      "horizontalPercentilesOff": {
+        "p25": 8.3786591504024,
+        "p50": 17.094415209037184,
+        "p75": 26.736934986245497,
+        "p90": 34.414518425341235
+      },
+      "horizontalPercentilesOn": {
+        "p25": 16.75731455957973,
+        "p50": 34.15806484825922,
+        "p75": 53.45862741520799,
+        "p90": 68.63524510267918
+      },
+      "mixingOff": [
+        {
+          "threshold": 0.5,
+          "mixingMm": 22.03125,
+          "uniformity": 0.6105671457323918
+        },
+        {
+          "threshold": 0.6,
+          "mixingMm": 24.84375,
+          "uniformity": 0.6105671457323918
+        }
+      ],
+      "mixingOn": [
+        {
+          "threshold": 0.5,
+          "mixingMm": 4.21875,
+          "uniformity": 0.6800575885109725
+        },
+        {
+          "threshold": 0.6,
+          "mixingMm": 7.96875,
+          "uniformity": 0.6800575885109725
+        }
+      ],
+      "entrancePowerOffW": 4.360726,
+      "entrancePowerOnW": 4.360726,
+      "note": "A Face declared as a physical serration surface disables this equivalent model (no double counting)."
+    },
+    "11-detector-drag": {
+      "detector": "det-primary",
+      "positions": [
+        {
+          "positionMm": 2,
+          "netW": 4.094599
+        },
+        {
+          "positionMm": 10,
+          "netW": 4.073173
+        },
+        {
+          "positionMm": 15,
+          "netW": 4.059837
+        },
+        {
+          "positionMm": 20,
+          "netW": 4.046533
+        },
+        {
+          "positionMm": 28,
+          "netW": 4.025315
+        }
+      ],
+      "remeasureMsTotal": 24,
+      "remeasureMsPerPosition": 4.8,
+      "retraces": 0,
+      "note": "Drag preview re-measures the cached segment paths; a full Run stays the authority."
+    },
+    "performance": {
+      "assemblyExportMs": 275,
+      "stepImportMs": 676,
+      "stepImportBreakdown": {
+        "hash": 56,
+        "read": 267,
+        "split": 208,
+        "mesh": 93
+      },
+      "hybridBvh": [
+        {
+          "triangles": 12,
+          "nodes": 3,
+          "leaves": 2,
+          "maxDepth": 1,
+          "buildMs": 0.19184199999972407
+        },
+        {
+          "triangles": 12,
+          "nodes": 3,
+          "leaves": 2,
+          "maxDepth": 1,
+          "buildMs": 0.12817100000029313
+        }
+      ],
+      "nativeTraceMs": 301.9,
+      "roundTripTraceMs": 984.5,
+      "externalLgpTraceMs": 398.7,
+      "guardOnTraceMs": 19259,
+      "assemblyStepBytes": 203334
+    }
+  },
+  "verdict": {
+    "steps1to11": "PASS",
+    "step12": "see scripts/r2-cp4-6-smoke.py (production build + /PKPilot0022/ subpath)"
+  }
+}

@@ -3,10 +3,26 @@ import { MATERIAL_PRESETS } from '../engine/constants';
 import { parseDistributionCsv, summarizeDistribution } from '../engine/distribution';
 import { activeLed, activeReflector, confidenceThresholds } from '../engine/project';
 import type { DetectorConfig, ProjectFile } from '../engine/project';
+import {
+  OPTICAL_ROLE_LABEL,
+  PART_LABEL,
+  TESSELATION_PRESETS,
+  bumpGeometry,
+  deletePart,
+  duplicatePart,
+  partById,
+  renamePart,
+  tessellationQuality,
+} from '../engine/parts';
+import type { OpticalRole, PartConfig } from '../engine/parts';
+import { effectiveSerration } from '../engine/serration';
 import { RAY_CLASSIFICATION_LABEL, RAY_CLASSIFICATIONS } from '../engine/types';
 import type { RayClassification } from '../engine/types';
 import type { ObjectSelection } from '../state/types';
 import { Field, NumberInput, RangeField, Section, Segmented, SelectField, Toggle } from './controls';
+import { CadBrepPanel } from './CadBrepPanel';
+import { StepExchangePanel } from './StepExchangePanel';
+import type { CadFaceInfo } from '../engine/cad/imported';
 
 interface PropertyDrawerProps {
   project: ProjectFile;
@@ -15,6 +31,12 @@ interface PropertyDrawerProps {
   onClose: () => void;
   onSelect: (selection: ObjectSelection | null) => void;
   onMessage: (text: string) => void;
+  /** CP4/CP5 — tessellated faces of the selected imported Part (CAD Worker). */
+  cadFaces?: CadFaceInfo[];
+  stepBusy?: boolean;
+  onStepImport?: (file: File, mode: 'new-part' | 'replace', partId?: string) => void;
+  onStepExport?: (partIds: string[] | null, mode: 'selected' | 'assembly') => void;
+  exchangeNotes?: string[];
 }
 
 const RAY_PRESETS = [
@@ -40,6 +62,8 @@ const TITLES: Record<string, string> = {
   shading: 'Shading Area',
   detectors: 'Detectors',
   detector: 'Detector',
+  part: 'CAD Part',
+  serration: 'Effective Serration',
   solver: 'Solver',
   analysis: 'Analysis · ROI & Sampling',
 };
@@ -48,7 +72,19 @@ const TITLES: Record<string, string> = {
  * WO-R1-RC2 WP-02 §2.3 — the drawer shows the properties of the selected
  * object only, with the advanced block collapsed by default.
  */
-export function PropertyDrawer({ project, selection, update, onClose, onSelect, onMessage }: PropertyDrawerProps) {
+export function PropertyDrawer({
+  project,
+  selection,
+  update,
+  onClose,
+  onSelect,
+  onMessage,
+  cadFaces = [],
+  stepBusy = false,
+  onStepImport,
+  onStepExport,
+  exchangeNotes = [],
+}: PropertyDrawerProps) {
   const led = activeLed(project);
   const reflector = activeReflector(project);
   const lgp = project.geometry.lgp;
@@ -60,6 +96,18 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
   const csvRef = useRef<HTMLInputElement>(null);
   const dist = led.distribution;
   const summary = summarizeDistribution(dist);
+
+  const part: PartConfig | null =
+    selection.kind === 'part' ? partById(project, selection.partId ?? '') ?? null : null;
+  const serration = effectiveSerration(project);
+
+  const editPart = (fn: (target: PartConfig) => void) => {
+    if (!part) return;
+    update((p) => {
+      const target = p.parts.find((x) => x.id === part.id);
+      if (target) fn(target);
+    });
+  };
 
   const editDetector = (fn: (d: DetectorConfig) => void) => {
     if (!detector) return;
@@ -152,6 +200,33 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
               <Field label="Tip angle" unit="deg" hint="측면 Tip 각도입니다 (R2 예정).">
                 <NumberInput value={0} min={0} max={10} digits={1} onChange={() => undefined} disabled />
               </Field>
+            </Section>
+            <Section title="CAD B-Rep (Worker)" defaultOpen={false}>
+              <CadBrepPanel project={project} />
+            </Section>
+            <Section title="STEP Exchange (LGP)" defaultOpen={false}>
+              <StepExchangePanel
+                project={project}
+                part={partById(project, 'part-lgp') ?? null}
+                faces={cadFaces}
+                busy={stepBusy}
+                hasSource={project.cadSources.some(
+                  (source) => source.hash === partById(project, 'part-lgp')?.cad?.hash,
+                )}
+                onImport={(file, mode, partId) => onStepImport?.(file, mode, partId ?? 'part-lgp')}
+                onExport={(partIds, mode) => onStepExport?.(partIds, mode)}
+                update={update}
+                onMessage={onMessage}
+              />
+              {exchangeNotes.length > 0 && (
+                <ul className="note-list" data-testid="step-notes">
+                  {exchangeNotes.map((note, i) => (
+                    <li key={`${i}-${note}`} className="mini-note">
+                      {note}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </Section>
           </>
         );
@@ -887,6 +962,372 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
             </Section>
           </>
         );
+      case 'part': {
+        if (!part) return <div className="empty-note">Part를 선택하세요.</div>;
+        const size = part.native?.sizeMm ?? null;
+        const props = part.opticalProperties;
+        return (
+          <>
+            <Section title="Identity">
+              <Field label="Part ID" hint="프로젝트와 STEP Assembly 매핑에 저장되는 안정 ID입니다.">
+                <input className="text-input" value={part.id} readOnly data-testid="part-id" />
+              </Field>
+              <Field label="Name">
+                <input
+                  className="text-input"
+                  value={part.name}
+                  onChange={(e) => update((p) => renamePart(p, part.id, e.target.value))}
+                  data-testid="part-name"
+                />
+              </Field>
+              <div className="mini-note">
+                {PART_LABEL[part.kind]} · {part.geometrySource === 'imported' ? 'Imported CAD' : 'Native'} ·
+                Geometry Revision <strong>{part.geometryRevision}</strong>
+                {part.instanceOf ? ` · instance of ${part.instanceOf}` : ''}
+                {part.lightSourceId != null ? ` · Source ${part.lightSourceId + 1}` : ''}
+              </div>
+              <div className="toggle-grid">
+                <Toggle
+                  label="Enabled (optical)"
+                  checked={part.enabled}
+                  onChange={(v) => editPart((x) => void (x.enabled = v))}
+                />
+                <Toggle
+                  label="Visible"
+                  checked={part.visible}
+                  onChange={(v) => editPart((x) => void (x.visible = v))}
+                />
+              </div>
+            </Section>
+            {!size && part.cad && (
+              <Section title="Placement (STEP body)" defaultOpen>
+                <div className="mini-note">
+                  B-Rep은 STEP 원본 좌표를 안고 있고, 이 Part의 Position/Rotation이 배치를 정합니다. 회전하면 CAD
+                  Worker가 메시를 다시 만듭니다 (Geometry Revision +1).
+                </div>
+                {(['x', 'y', 'z'] as const).map((axis) => (
+                  <Field key={`pos-${axis}`} label={`Position ${axis.toUpperCase()}`} unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm[axis]}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) =>
+                        editPart((x) => {
+                          x.transform.positionMm = { ...x.transform.positionMm, [axis]: v };
+                          bumpGeometry(x);
+                        })
+                      }
+                    />
+                  </Field>
+                ))}
+                {(['x', 'y', 'z'] as const).map((axis) => (
+                  <Field key={`rot-${axis}`} label={`Rotation ${axis.toUpperCase()}`} unit="deg">
+                    <NumberInput
+                      value={part.transform.rotationDeg[axis]}
+                      min={-180}
+                      max={180}
+                      digits={1}
+                      onChange={(v) =>
+                        editPart((x) => {
+                          x.transform.rotationDeg = { ...x.transform.rotationDeg, [axis]: v };
+                          bumpGeometry(x);
+                        })
+                      }
+                    />
+                  </Field>
+                ))}
+              </Section>
+            )}
+            {size && (
+              <Section title="Native geometry">
+                <div className="field-grid">
+                  <Field label="Size X" unit="mm">
+                    <NumberInput
+                      value={size.x}
+                      min={0.001}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        if (!x.native) return;
+                        x.native.sizeMm = { ...x.native.sizeMm, x: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Size Y" unit="mm">
+                    <NumberInput
+                      value={size.y}
+                      min={0.001}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        if (!x.native) return;
+                        x.native.sizeMm = { ...x.native.sizeMm, y: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                </div>
+                <div className="field-grid">
+                  <Field label="Size Z" unit="mm">
+                    <NumberInput
+                      value={size.z}
+                      min={0.001}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        if (!x.native) return;
+                        x.native.sizeMm = { ...x.native.sizeMm, z: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Inner surface">
+                    <SelectField
+                      label=""
+                      value={part.native?.surface ?? 'planar'}
+                      options={[
+                        { value: 'planar', label: 'Planar' },
+                        { value: 'serration', label: 'Physical serration' },
+                        { value: 'lenticular', label: 'Lenticular' },
+                      ]}
+                      onChange={(v) =>
+                        editPart((x) => {
+                          if (x.native) x.native.surface = v;
+                        })
+                      }
+                    />
+                  </Field>
+                </div>
+                <div className="field-grid">
+                  <Field label="Position X" unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm.x}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.positionMm = { ...x.transform.positionMm, x: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Position Y" unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm.y}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.positionMm = { ...x.transform.positionMm, y: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                </div>
+                <div className="field-grid">
+                  <Field label="Position Z" unit="mm">
+                    <NumberInput
+                      value={part.transform.positionMm.z}
+                      min={-2000}
+                      max={2000}
+                      digits={3}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.positionMm = { ...x.transform.positionMm, z: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                  <Field label="Rotation Z" unit="deg">
+                    <NumberInput
+                      value={part.transform.rotationDeg.z}
+                      min={-180}
+                      max={180}
+                      digits={1}
+                      onChange={(v) => editPart((x) => {
+                        x.transform.rotationDeg = { ...x.transform.rotationDeg, z: v };
+                        bumpGeometry(x);
+                      })}
+                    />
+                  </Field>
+                </div>
+              </Section>
+            )}
+            <Section title="Optical role & properties">
+              <SelectField
+                label="Optical role"
+                value={part.opticalRole}
+                options={(Object.keys(OPTICAL_ROLE_LABEL) as OpticalRole[]).map((role) => ({
+                  value: role,
+                  label: OPTICAL_ROLE_LABEL[role],
+                }))}
+                onChange={(v) => editPart((x) => void (x.opticalRole = v))}
+              />
+              {part.opticalRole === 'dielectric' && (
+                <div className="field-grid">
+                  <Field label="Refractive index n">
+                    <NumberInput
+                      value={props.refractiveIndex ?? 1.49}
+                      min={1}
+                      max={3}
+                      digits={3}
+                      onChange={(v) => editPart((x) => void (x.opticalProperties.refractiveIndex = v))}
+                    />
+                  </Field>
+                  <Field label="Absorption" unit="1/mm">
+                    <NumberInput
+                      value={props.absorptionCoefficient ?? 0}
+                      min={0}
+                      max={1}
+                      digits={5}
+                      onChange={(v) => editPart((x) => void (x.opticalProperties.absorptionCoefficient = v))}
+                    />
+                  </Field>
+                </div>
+              )}
+              {(part.opticalRole === 'guard' || part.opticalRole === 'reflector') && (
+                <>
+                  <RangeField
+                    label="Reflectance"
+                    unit="%"
+                    min={0}
+                    max={100}
+                    step={0.5}
+                    digits={1}
+                    value={(props.reflectance ?? 0) * 100}
+                    onChange={(v) => editPart((x) => void (x.opticalProperties.reflectance = v / 100))}
+                  />
+                  <RangeField
+                    label="Diffuse share"
+                    unit="%"
+                    min={0}
+                    max={100}
+                    step={1}
+                    digits={0}
+                    value={(props.diffuseRatio ?? 0) * 100}
+                    onChange={(v) => editPart((x) => void (x.opticalProperties.diffuseRatio = v / 100))}
+                  />
+                  <div className="mini-note">
+                    나머지 {(100 - Math.round((props.reflectance ?? 0) * 100))}% 는 흡수됩니다. Guard ON/OFF와
+                    Reflectance는 Ray Tracing 광유출 KPI에 직접 반영됩니다.
+                  </div>
+                </>
+              )}
+            </Section>
+            <Section title="CAD B-Rep (Worker)" defaultOpen={false}>
+              <CadBrepPanel project={project} />
+            </Section>
+            <Section title="STEP Exchange">
+              <StepExchangePanel
+                project={project}
+                part={part}
+                faces={cadFaces}
+                busy={stepBusy}
+                hasSource={project.cadSources.some((source) => source.hash === part.cad?.hash)}
+                onImport={(file, mode, partId) => onStepImport?.(file, mode, partId ?? part.id)}
+                onExport={(partIds, mode) => onStepExport?.(partIds, mode)}
+                update={update}
+                onMessage={onMessage}
+              />
+            </Section>
+            <Section title="Part operations">
+              <div className="export-row">
+                <button
+                  type="button"
+                  className="btn tiny"
+                  onClick={() => {
+                    const copy = duplicatePart(project, part.id);
+                    if (copy) onSelect({ kind: 'part', partId: copy.id });
+                  }}
+                  data-testid="duplicate-part"
+                >
+                  Duplicate
+                </button>
+                <button
+                  type="button"
+                  className="btn tiny danger"
+                  disabled={part.kind === 'lgp'}
+                  onClick={() => {
+                    update((p) => void deletePart(p, part.id));
+                    onSelect(null);
+                    onMessage(`${part.name} 삭제됨`);
+                  }}
+                  data-testid="delete-part"
+                >
+                  Delete
+                </button>
+              </div>
+              <div className="mini-note">
+                Imported Part는 Position·Rotation과 Optical Role/Property를 편집할 수 있습니다. STEP 교체 시 Face
+                Mapping이 보존되지 않으면 Face별 역할을 다시 지정해야 합니다.
+              </div>
+            </Section>
+          </>
+        );
+      }
+      case 'serration':
+        return (
+          <Section title="Effective Serration">
+            <Toggle
+              label="Enable equivalent serration"
+              checked={project.serration.enabled}
+              onChange={(v) => update((p) => void (p.serration.enabled = v))}
+              testId="serration-toggle"
+            />
+            <div className="field-grid">
+              <Field label="Reference full angle" unit="deg">
+                <NumberInput
+                  value={project.serration.referenceFullAngleDeg}
+                  min={10}
+                  max={179}
+                  digits={1}
+                  onChange={(v) => update((p) => void (p.serration.referenceFullAngleDeg = v))}
+                />
+              </Field>
+              <Field label="Horizontal expansion" unit="×">
+                <NumberInput
+                  value={project.serration.horizontalExpansion}
+                  min={1}
+                  max={4}
+                  digits={2}
+                  onChange={(v) => update((p) => void (p.serration.horizontalExpansion = v))}
+                  testId="serration-expansion"
+                />
+              </Field>
+            </div>
+            <Field label="Target full angle" unit="deg" hint="Reference × expansion. 60° × 2 = 120°.">
+              <NumberInput
+                value={project.serration.referenceFullAngleDeg * project.serration.horizontalExpansion}
+                min={10}
+                max={180}
+                digits={1}
+                onChange={(v) => update((p) => void (p.serration.targetFullAngleDeg = v))}
+              />
+            </Field>
+            <div className="toggle-grid">
+              <Toggle
+                label="Preserve vertical angle"
+                checked={project.serration.preserveVertical}
+                onChange={(v) => update((p) => void (p.serration.preserveVertical = v))}
+              />
+              <Toggle
+                label="Preserve optical power"
+                checked={project.serration.preservePower}
+                onChange={(v) => update((p) => void (p.serration.preservePower = v))}
+              />
+            </div>
+            <div className="mini-note">
+              상태: {serration.active ? '적용 중' : '미적용'} · H ×{project.serration.horizontalExpansion} ·{' '}
+              {project.serration.referenceFullAngleDeg}° → {project.serration.targetFullAngleDeg}°
+              {serration.reason ? ` · ${serration.reason}` : ''}
+            </div>
+            <div className="mini-note">
+              Physical serration CAD Surface가 LGP 입광면에 지정되면 등가 모델은 자동으로 꺼집니다(광확산 이중
+              계산 금지). 미세구조 해석 정확도는 Tessellation과 Ray Sampling 해상도에 의존합니다.
+            </div>
+          </Section>
+        );
       case 'solver':
       default:
         return (
@@ -929,6 +1370,40 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
                 checked={project.simulation.bulkAbsorption}
                 onChange={(v) => update((p) => void (p.simulation.bulkAbsorption = v))}
               />
+              <Field
+                label="Solver"
+                hint="Deterministic: 모든 Fresnel 분기 추적(기준/검증). Fast: 확률 Fresnel + Russian Roulette(대규모 Distribution). Auto: Guard가 있거나 2,000 rays 이상이면 Fast."
+              >
+                <Segmented
+                  value={project.simulation.solverMode ?? 'auto'}
+                  ariaLabel="Solver mode"
+                  options={[
+                    { value: 'auto' as const, label: 'Auto' },
+                    { value: 'deterministic' as const, label: 'Det.' },
+                    { value: 'fast' as const, label: 'Fast' },
+                  ]}
+                  onChange={(v) => update((p) => void (p.simulation.solverMode = v))}
+                />
+              </Field>
+            </Section>
+            <Section title="Tessellation Quality" defaultOpen>
+              <div className="preset-row">
+                {(Object.keys(TESSELATION_PRESETS) as Array<'fast' | 'standard' | 'fine'>).map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`preset ${(project.tessellation?.preset ?? 'standard') === key ? 'active' : ''}`}
+                    onClick={() => update((p) => void (p.tessellation = { ...(p.tessellation ?? { preset: 'standard' }), preset: key }))}
+                    data-testid={`tessellation-${key}`}
+                  >
+                    {TESSELATION_PRESETS[key].label} {TESSELATION_PRESETS[key].linearDeflectionMm}
+                  </button>
+                ))}
+              </div>
+              <div className="mini-note">
+                Rendering Mesh와 Optical Mesh는 같은 Geometry Revision·Tessellation Quality를 사용합니다. 재질/광학 속성
+                변경은 재텍셀레이션을 유발하지 않습니다.
+              </div>
             </Section>
             <Section title="Advanced" defaultOpen={false}>
               <Field label="Max bounces">
@@ -949,6 +1424,31 @@ export function PropertyDrawer({ project, selection, update, onClose, onSelect, 
                   onChange={(v) => update((p) => void (p.simulation.minPowerFraction = v))}
                 />
               </Field>
+              <Field label="Linear deflection" unit="mm">
+                <NumberInput
+                  value={tessellationQuality(project).linearDeflectionMm}
+                  min={0.001}
+                  max={2}
+                  digits={3}
+                  onChange={(v) =>
+                    update((p) => void (p.tessellation = { ...(p.tessellation ?? { preset: 'standard' }), linearDeflectionMm: v }))
+                  }
+                />
+              </Field>
+              <Field label="Angular deflection" unit="rad">
+                <NumberInput
+                  value={tessellationQuality(project).angularDeflectionRad}
+                  min={0.01}
+                  max={1.2}
+                  digits={3}
+                  onChange={(v) =>
+                    update((p) => void (p.tessellation = { ...(p.tessellation ?? { preset: 'standard' }), angularDeflectionRad: v }))
+                  }
+                />
+              </Field>
+              <div className="mini-note">
+                Triangle count · BVH build time · Mesh memory는 Part Drawer의 CAD B-Rep (Worker) 패널에서 확인합니다.
+              </div>
             </Section>
           </>
         );

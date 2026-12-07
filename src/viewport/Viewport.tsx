@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ProjectFile } from '../engine/project';
 import type { RayPath, TraceBuffer } from '../engine/types';
+import type { ImportedMeshData } from '../engine/cad/imported';
 import { RAY_COLOR_MODES, RAY_COLOR_MODE_LABEL, type LegendSpec } from '../render/colors';
 import { Legend } from '../components/Legend';
 import type { ThemeName, ViewSettings } from '../state/types';
@@ -16,6 +17,12 @@ interface ViewportProps {
   legend: LegendSpec;
   onPick: (pick: { rayIndex: number | null; segmentIndex: number | null; object?: string } | null) => void;
   onInstance: (instance: Workbench | null) => void;
+  /** CP3 — detector drag: preview while moving, commit on release. */
+  onDetectorDrag?: (detectorId: string, position: number, commit: boolean) => void;
+  /** CP4/CP5 — imported CAD Body tessellation (world space). */
+  importedMeshes?: Record<string, ImportedMeshData | undefined>;
+  /** CP1 — native Part tessellation from the CAD Kernel (world space). */
+  nativeMeshes?: Record<string, ImportedMeshData | undefined>;
   status: string;
 }
 
@@ -41,12 +48,17 @@ export function Viewport({
   legend,
   onPick,
   onInstance,
+  onDetectorDrag,
+  importedMeshes,
+  nativeMeshes,
   status,
 }: ViewportProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const workbenchRef = useRef<Workbench | null>(null);
   const pickRef = useRef(onPick);
   pickRef.current = onPick;
+  const detectorDragRef = useRef(onDetectorDrag);
+  detectorDragRef.current = onDetectorDrag;
   const [objectsOpen, setObjectsOpen] = useState(false);
 
   useEffect(() => {
@@ -56,6 +68,9 @@ export function Viewport({
     workbench.onPick((pick) => {
       if (!pick) pickRef.current(null);
       else pickRef.current(pick);
+    });
+    workbench.setDetectorDragHandler((id, position, commit) => {
+      detectorDragRef.current?.(id, position, commit);
     });
     onInstance(workbench);
     return () => {
@@ -69,6 +84,14 @@ export function Viewport({
   useEffect(() => {
     workbenchRef.current?.setTheme(theme);
   }, [theme]);
+
+  useEffect(() => {
+    if (importedMeshes) workbenchRef.current?.setImportedMeshes(importedMeshes);
+  }, [importedMeshes]);
+
+  useEffect(() => {
+    if (nativeMeshes) workbenchRef.current?.setNativeMeshes(nativeMeshes);
+  }, [nativeMeshes]);
 
   useEffect(() => {
     workbenchRef.current?.setProject(project);
@@ -237,6 +260,7 @@ export function Viewport({
                 ['showReflector', 'Reflector'],
                 ['showShading', 'Shading'],
                 ['showDetectors', 'Detectors'],
+                ['showGuards', 'Guards / Parts'],
                 ['showGrid', 'Grid'],
                 ['showAxes', 'Axes'],
                 ['showLabels', 'Labels'],
@@ -258,7 +282,9 @@ export function Viewport({
       </div>
 
       <div className="vp-chip">{status}</div>
-      <div className="vp-hint">드래그 회전 · 휠 줌 · 우클릭 팬 · 광선/객체 클릭 선택</div>
+      <div className="vp-hint">
+        드래그 회전 · 휠 줌 · 우클릭 팬 · 광선/객체 클릭 선택 · Detector 면을 드래그하면 위치가 이동합니다
+      </div>
       <div className="vp-legend">
         <Legend spec={legend} />
       </div>

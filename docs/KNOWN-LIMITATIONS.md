@@ -1,4 +1,23 @@
-# Known Limitations — LUMINÉA R1.0.0-rc.2
+# Known Limitations — LUMINÉA R2.0.0-poc.2 (WO-R2-POC-CORRECTION)
+
+## R2.0.0-poc.2 추가
+
+1. **Fast Monte Carlo는 통계적 추정입니다.** 500 rays에서 KPI 변동이 남고, 결정론 대비 차이는
+   잔여 분기 바닥(0.1 %)에서 Escape 2.9 %, 0.02 %에서 1.1 %였습니다. Qualification은 10k 이상 권장.
+2. **Russian Roulette**는 100k 실행에서도 드물게만 발동합니다(생존 367 / 종료 5). 광량이 극히 낮은
+   꼬리 경로에서는 분산이 커질 수 있으며, 결정론 에너지 보존 허용오차를 강제하지 않습니다.
+3. **Guard는 Part당 1개의 광학 내측면**만 장면에 등록합니다. Guard를 STEP으로 교체해 Imported Body가
+   되면 6면 전체가 참여하므로 광학 결과가 소폭(≈2.6 % Escape) 이동합니다.
+4. **결정론 솔버의 branch floor(0.1 %)** 는 분기 폭발을 막기 위한 절단 정책이며, 절단 광량은
+   Residual로 기록됩니다(에너지 수지는 유지).
+5. **LGPL 대응 소스 제공·배포 적합성은 UNVERIFIED**입니다(`docs/THIRD-PARTY-LICENSES.md`). 법률 검토 미수행.
+6. **Tessellation Quality**는 렌더/광학 메시에 동일 Revision·Quality를 사용하지만, Fine(0.01 mm)은
+   삼각형 수·메모리가 크게 증가합니다(평면 형상은 차이가 작음).
+7. **UI FPS**는 소프트웨어 GL(SwiftShader) 60.6 FPS 측정치이며, 실제 GPU·대형 버퍼에서는 별도 확인 필요.
+
+---
+
+# Known Limitations — LUMINÉA R1.0.0-rc.2 + R2 CAD PoC (CP1~CP6)
 
 ## 물리·해석 범위
 
@@ -80,3 +99,37 @@
 21. **About/Engine Version**은 Product 메뉴 안과 Status Bar에 표시됩니다.
 22. **물리 결과는 Run 시점의 Project Configuration에 귀속**됩니다. Geometry/Property/Detector 필터를
     바꾸면 결과가 `STALE`로 표시되며, Stale 값을 유효한 해석으로 표시하지 않습니다.
+
+
+## R2 CAD (CP1~CP3)
+
+- **Optical Guard 연산 비용**: Guard ON이면 닫힌 캐비티에서 광선이 수백 Segment까지 왕복한다. 2,000 rays ≈ 4–5 s,
+  10,000 rays는 수십 초. Guard는 기본 OFF이며, 다중반사 전용 종료 조건/Importance Sampling은 PoC 이후 과제다.
+- **Entrance Detector Cache Preview**: Fresnel 투과 파워가 Cache에 없어 Preview에서는 입사 파워로 근사한다.
+  전체 Run 결과가 정본이다.
+- **Detector Drag 포인터 자동화**: Cache 재계측·Snap·성능은 단위 테스트로 검증했으나 실제 마우스 Drag는
+  브라우저 자동화에 포함되지 않았다.
+- **STEP Import/Export/Replace · Assembly 분해 · Optical Role 매핑 · Hybrid Mesh/BVH**는 CP4/CP5 범위다.
+  `STEPCAFControl_Reader`가 없는 빌드라 명명 어셈블리를 다시 읽는 경로는 아직 없다(CP0 §4).
+- **Physical Serration CAD Surface**는 차단 규칙(`native.surface`)만 구현했다. 실제 미세구조 Normal 기반
+  굴절/반사 해석은 Tessellation·Ray Sampling 해상도에 의존하며 CP4 이후다.
+
+## R2 CAD PoC (CP4~CP6)
+
+21. **STEP 이름/조립 구조**: 이 빌드에는 `STEPCAFControl_Reader`가 없습니다. PRODUCT 이름은 교환문의
+    PRODUCT 순서로 매핑하고, NEXT_ASSEMBLY_USAGE_OCCURRENCE/ITEM_DEFINED_TRANSFORMATION은 이름·hierarchy
+    보고용 best-effort입니다. 중첩 조립 STEP은 검증하지 않았습니다. 자체 Export(flat, transformed B-Rep)의
+    왕복은 정확합니다.
+22. **Face Mapping**: 다른 STEP identity로 Part를 교체하면 Face별 Optical Role/발광 Face를 자동
+    승계하지 않습니다(의도). 같은 hash+bodyId 재교체만 유지합니다.
+23. **Imported Guard의 0.25 mm 오프셋**: CP2 Guard Part의 B-Rep는 광학 평면에 중심을 둔 0.5 mm 벽이라
+    STEP 왕복 시 내면이 0.25 mm 캐비티 쪽으로 이동합니다. Guard ON 수치는 그 기하 기준입니다.
+24. **BVH는 Tessellation 근사**: 곡면은 BRepMesh deflection(0.2 mm)에 의존하고, 삼각형 경계의
+    self-intersection epsilon(1e-7 mm)은 native 해석 평면과 미세하게 다릅니다(30×30 LGP 2,000 rays에서
+    누설 Δ1e-5 W).
+25. **Nested dielectric**: 한 유전체 안에서 다른 유전체 경계를 만나면 모호한 경계로 보고 흡수 처리합니다
+    (임의 normal 추정 금지).
+26. **Imported LED Emitter**: 발광 면적은 등가 사각 patch 근사이며, 방향은 자유 벡터로 지정합니다.
+27. **프로젝트 크기**: `project.json`에 STEP 원문이 포함되고 `.luminea.zip`은 STORE(무압축)입니다.
+    대형 STEP은 압축 저장이 필요합니다.
+28. **Guard 다중반사 비용**: Imported Guard 6면 500 rays 19.2 s(1.2 M segments). PoC 이후 최적화 과제.

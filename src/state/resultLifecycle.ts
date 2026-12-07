@@ -73,6 +73,20 @@ export function physicsConfig(project: ProjectFile): unknown {
     })),
     simulation: project.simulation,
     analysis: project.analysis,
+    // CP1/CP2/CP3 — the Part model (geometry revisions, enabled guards and
+    // optical properties) and the serration model are physics content.
+    parts: project.parts.map((p) => ({
+      id: p.id,
+      kind: p.kind,
+      revision: p.geometryRevision,
+      enabled: p.enabled,
+      transform: p.transform,
+      size: p.native?.sizeMm,
+      surface: p.native?.surface,
+      role: p.opticalRole,
+      optics: p.opticalProperties,
+    })),
+    serration: project.serration,
     // Ray setup changes (Trace workspace) are part of the run identity too.
     schema: project.schemaVersion,
   };

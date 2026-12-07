@@ -1,4 +1,4 @@
-/** GEISLI Engine v1.0 — physical constants, surface registry and material data. */
+/** GEISLI Engine v2.0 — physical constants, surface registry and material data. */
 
 /**
  * Stable surface identifiers. These are part of the Project JSON contract and
@@ -14,7 +14,23 @@ export const SURFACE_ID = {
   LGP_SIDE_NEG_Y: 6,
   REFLECTOR: 7,
   SHADING_ABSORBER: 8,
+  // R2 CP2 — Optical Guards (WO-R2-POC-CAD §7). Appended, never renumbered.
+  GUARD_UPPER: 9,
+  GUARD_LOWER: 10,
+  GUARD_REAR: 11,
+  GUARD_END: 12,
+  GUARD_LEFT: 13,
+  GUARD_RIGHT: 14,
 } as const;
+
+export const GUARD_SURFACE_ID: Record<string, number> = {
+  'guard-upper': 9,
+  'guard-lower': 10,
+  'guard-rear': 11,
+  'guard-end': 12,
+  'guard-left': 13,
+  'guard-right': 14,
+};
 
 export const SURFACE_LABEL: Record<number, string> = {
   0: 'Free space',
@@ -26,6 +42,12 @@ export const SURFACE_LABEL: Record<number, string> = {
   6: 'LGP Side −Y',
   7: 'Reflector',
   8: 'Shading Absorber',
+  9: 'Upper Guard',
+  10: 'Lower Guard',
+  11: 'Rear Guard',
+  12: 'End Guard',
+  13: 'Left Guard',
+  14: 'Right Guard',
 };
 
 export const INTERACTION_CODE: Record<string, number> = {

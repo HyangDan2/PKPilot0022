@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LUMINÉA · CP0 CAD kernel verification</title>
+  </head>
+  <body>
+    <!-- QA harness only. Not linked from the app; built separately by scripts/cad-verify/vite.config.ts. -->
+    <pre id="out">booting…</pre>
+    <script type="module">
+      import { runCp0InWorker } from '/src/engine/cad/cadWorkerClient.ts';
+
+      const out = document.getElementById('out');
+      const started = performance.now();
+      runCp0InWorker({ onStage: (stage) => { out.textContent = `stage: ${stage}`; } })
+        .then((report) => {
+          window.__cp0Report = report;
+          window.__cp0ElapsedMs = Math.round(performance.now() - started);
+          out.textContent = JSON.stringify({ elapsedMs: Math.round(performance.now() - started), report }, null, 2);
+          document.documentElement.dataset.cp0 = report.ok ? 'ok' : 'fail';
+        })
+        .catch((error) => {
+          window.__cp0Error = String(error && error.message ? error.message : error);
+          out.textContent = `ERROR: ${window.__cp0Error}`;
+          document.documentElement.dataset.cp0 = 'error';
+        });
+    </script>
+  </body>
+</html>

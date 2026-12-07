@@ -1,4 +1,31 @@
-# Release Notes — LUMINÉA R1.0.0-rc.2
+# Release Notes — LUMINÉA R2.0.0-poc.2
+
+**Release date**: 2026-12-04
+**Branch**: `fix/r2-poc-geometry-performance`
+**Base**: `feat/r2-poc-cad` @ `0a4eab29e5f1224208831ca69073b8481de7b9e2`
+**Work Order**: WO-R2-POC-CORRECTION
+**Engine**: GEISLI Engine v2.0
+**Status**: PoC — PO 승인 전 `main` 머지·정식 배포 금지
+
+## Highlights
+
+- **One Geometry** — LGP/Reflector/6 Guards의 광학면을 CAD B-Rep face에서 유도. 물리 부품은 CAD Kernel
+  텍셀레이션 메시로 렌더(`data-mesh-source=kernel`), Box/Plane 렌더 경로 제거(Virtual Detector·Gizmo·
+  Shading Reference 제외). Guard 내측면 = Solid Centre − 두께/2, Air Gap 두께 독립.
+- **Realistic BLU** — 3개 프리셋(Open LGP / Entrance Shielded BLU / Edge Wrapped BLU). Demo 기본은
+  Entrance Shielded BLU. Lower Guard↔Reflector 광학면 중복 없음. Optical Accounting 7항목 분리.
+- **Fast Simulation** — `solver: deterministic | fast | auto`. 확률 Fresnel + Russian Roulette +
+  무할당 SceneIndex + LGP slab. Guard ON 500 rays 19.259 s → **107.6 ms**.
+- **Interactive Detector** — Drag Preview(60 ms throttle) → Commit → Exact cache 재계측, Cache 불완전 시
+  Auto Update(기본 ON)로 Full-resolution 자동 재해석(Latest Request Wins). Coverage/Validity 표시.
+- **Tessellation Quality** — Fast 0.2 / Standard 0.05 / Fine 0.01 mm + Advanced deflection. Part별
+  Visibility와 Optical Enable 독립.
+- **License** — `docs/THIRD-PARTY-LICENSES.md` (LGPL-2.1 WASM 교체 조건·고지, 대응 소스 UNVERIFIED).
+- 검증: 단위 200/200, 브라우저 UAT 23/23, 외부 요청 0건, `docs/FINAL-REPORT-WO-R2-POC-CORRECTION.md`.
+
+---
+
+## R1.0.0-rc.2 record
 
 **Release date**: 2026-12-03
 **Branch**: `fix/r1-rc2-qualification`
@@ -6,6 +33,21 @@
 **Work Order**: WO-R1-RC2 + ADDENDUM (Rev.1) ADD-01~05
 **Engine**: GEISLI Engine v1.0
 **Status**: Release Candidate — PO 승인 전 `main` 머지·정식 배포 금지
+
+---
+
+## R2 CAD PoC (CP1~CP6) — `feat/r2-poc-cad`
+
+- **CP4** STEP Part/Assembly Import(신규 Part · 기존 Part 교체 · Body 분리)와 Selected/Visible/Complete
+  Assembly Export(AP242, named assembly, Virtual Detector 제외).
+- **CP5** Body/Face Optical Role, Imported LED Emitter Face, Mesh/BVH Hybrid Intersection
+  (Fresnel · TIR · 확산반사 · 흡수 · 재입사 · Detector crossing), 미할당 Body 제외, Physical Surface와
+  Effective Serration 이중 적용 금지.
+- **CP6** `.luminea.zip`(project.json + assembly.step + manifest + custom distributions)과 §15 12단계 실증.
+- 스키마 1.3.0 (`cadSources`, `cad.faceMapping`, `faceRoles`, `emitters`), 1.0.0~1.2.0 자동 마이그레이션.
+- 실측: Native ↔ STEP 왕복 치수 오차 0 mm · 결합광 Δ0 W · 누설 Δ1e-5 W · Guard ON −59.27 % ·
+  Serration ×2 · Mixing 22.03→4.22 mm · Detector 4.6 ms/위치 · 브라우저 10k rays Guided 4.092 W.
+- 상세: `docs/CAD-CP4-CP6.md`, 원본 수치 `docs/r2-cp4-cp6-acceptance.json`.
 
 ---
 
